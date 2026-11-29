@@ -8,8 +8,22 @@
 # The database is not set here. Stage gets its own Postgres from the chart
 # (pod data-agent-postgres in dice-stage), and the chart points the backend
 # at it.
+#
+# Milvus is not set here either. Stage gets its own Milvus, with etcd, MinIO
+# and Attu, from the chart (pod data-agent-milvus in dice-stage), and the
+# chart points the Milvus MCP server at it. It starts empty.
 
 namePrefix: data-agent
+
+# Doors from your PC into stage: <IP of any cluster machine>:<number>.
+# A number can be used only once in the whole cluster. 0 closes a door.
+externalAccess:
+  # pgAdmin. Asks for the stage database password.
+  postgresNodePort: 31432
+  # Attu in a browser: http://<IP>:31110
+  attuNodePort: 31110
+  # Milvus itself, for copying the data in.
+  milvusNodePort: 31530
 
 secret:
   # Must exist in dice-stage before the first sync (NOT in git).
@@ -41,8 +55,8 @@ mongodbMcp:
 milvusMcp:
   tag: ""
   env:
-    MILVUS_HOST: "10.240.35.180"
-    MILVUS_PORT: "19530"
+    # No MILVUS_HOST and MILVUS_PORT: the chart sets them to the Milvus of
+    # stage. The database below is created when the data is copied in.
     MILVUS_DB_NAME: "cosmoData"
     FEATURE_EXTRACTOR_HOST: "10.240.28.235"
     FEATURE_EXTRACTOR_PORT: "24502"

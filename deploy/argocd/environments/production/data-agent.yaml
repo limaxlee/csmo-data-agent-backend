@@ -8,8 +8,24 @@
 # The database is not set here. Production gets its own Postgres from the
 # chart (pod data-agent-postgres in dice), and the chart points the backend
 # at it. It starts empty. The Postgres on 10.240.35.180 is not used.
+#
+# Milvus is not set here either. Production gets its own Milvus, with etcd,
+# MinIO and Attu, from the chart (pod data-agent-milvus in dice), and the
+# chart points the Milvus MCP server at it. It starts empty. The Milvus on
+# 10.240.35.180 is only the place the data is copied from.
 
 namePrefix: data-agent
+
+# Doors from your PC into production: <IP of any cluster machine>:<number>.
+# A number can be used only once in the whole cluster. 0 closes a door.
+externalAccess:
+  # pgAdmin. Asks for the production database password.
+  postgresNodePort: 30432
+  # Attu in a browser: http://<IP>:30110
+  attuNodePort: 30110
+  # Milvus itself, for copying the data in and for programs that write
+  # vectors from outside the cluster.
+  milvusNodePort: 30530
 
 secret:
   # Must exist in dice before the first sync (NOT in git).
@@ -42,8 +58,8 @@ mongodbMcp:
 milvusMcp:
   tag: ""
   env:
-    MILVUS_HOST: "10.240.35.180"
-    MILVUS_PORT: "19530"
+    # No MILVUS_HOST and MILVUS_PORT: the chart sets them to the Milvus of
+    # production. The database below is created when the data is copied in.
     MILVUS_DB_NAME: "cosmoData"
     FEATURE_EXTRACTOR_HOST: "10.240.28.235"
     FEATURE_EXTRACTOR_PORT: "24502"

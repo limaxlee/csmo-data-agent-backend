@@ -2,6 +2,15 @@
 
 Written 2026-11-26. Stage first, then production.
 
+Updated 2026-11-29, twice.
+
+- After the seven checks: the branch of the company's backend repo is `master` (there is no
+  `main`), and the database image is Postgres 17, the version the server runs today.
+- On your request the same day: Milvus moves into the cluster too, with its Attu web page,
+  and Postgres and Attu get doors so that you reach them from your PC. This added one check
+  (Check 8) and four steps (C6, C7, D6, D7). The later steps of Part C and Part D moved up by
+  two numbers: the stage test is C8 now, and the switch is D8.
+
 No secret values are written here. Where a key or password is needed, the text says where to
 copy it from.
 
@@ -14,9 +23,9 @@ copy it from.
 - [What you have today and what you will have](#what-you-have-today-and-what-you-will-have)
 - [All names in one place](#all-names-in-one-place)
 - [Decisions I made, and why](#decisions-i-made-and-why)
-- [Before you start: seven checks](#before-you-start-seven-checks)
+- [Before you start: eight checks](#before-you-start-eight-checks)
 - [Part A: build the four images and push them](#part-a-build-the-four-images-and-push-them)
-- [Part B: put the deployment files on branch main](#part-b-put-the-deployment-files-on-branch-main)
+- [Part B: put the deployment files on branch master](#part-b-put-the-deployment-files-on-branch-master)
 - [Part C: stage](#part-c-stage)
 - [Part D: production](#part-d-production)
 - [Later: a new version, a changed setting, going back](#later-a-new-version-a-changed-setting-going-back)
@@ -37,27 +46,41 @@ them.
 The work, in order:
 
 1. **Part A.** Build the four images on the server and push them to the company registry.
-2. **Part B.** Put the deployment files on branch `main` of the backend repo. They are one
+2. **Part B.** Put the deployment files on branch `master` of the backend repo. They are one
    folder, `deploy/argocd/`: a description of the data agent (a "Helm chart") and one settings
    file per environment. Let Argo CD read that repo. No new repo is created, and nothing is
    added to the defect agent's repo.
-3. **Part C, stage.** Create one Secret and one Argo CD Application. Press Sync. Test at
+3. **Part C, stage.** Create one Secret and one Argo CD Application. Press Sync. Open the
+   doors from your PC, copy the Milvus data in, and test at
    `https://stage.gtrai.sec.samsung.net/data-agent`. Nobody is interrupted.
 4. **Part D, production.** The same in the production namespace. The pods start beside the old
-   containers and nobody is sent to them yet. One more Sync then moves
-   `https://dice.gtrai.sec.samsung.net/data-agent` from the server to the cluster.
+   containers and nobody is sent to them yet. When the production Milvus has its data, one
+   more Sync moves `https://dice.gtrai.sec.samsung.net/data-agent` from the server to the
+   cluster.
 
-Five things run in the cluster afterwards: the four programs and a Postgres database of the
-data agent's own. Stage has one database and production has another. Both start empty. The
-Postgres on `10.240.35.180` is not used by the cluster.
+Nine things run in the cluster afterwards, in each of the two environments:
 
-Milvus, MongoDB and the feature extractor stay where they are, and the programs in the cluster
-connect to them.
+- the four programs,
+- a Postgres database of the data agent's own,
+- a Milvus of the data agent's own. It has four parts: Milvus itself, etcd, MinIO and the
+  Attu web page. These are the same four containers that `docker ps` shows on the server
+  today.
+
+Postgres and Milvus both start empty. You copy the Milvus data in from the server yourself.
+C7 and D7 give the address to copy to.
+The Postgres data is not copied unless you ask. The Postgres and the Milvus on
+`10.240.35.180` are not used by the cluster.
+
+From your PC you reach Postgres (with pgAdmin) and Attu (in a browser) through doors: fixed
+port numbers on the cluster's machines, like `10.240.35.180:25110` on the server today.
+
+MongoDB and the feature extractor stay where they are, and the programs in the cluster connect
+to them.
 
 Two things are not in the cluster files but are needed first: a small change in the backend
 code (a database password setting, already made in this repo on 2026-11-26), and the answers to
 a few questions I cannot decide from the files you gave me. Those are collected in
-[Before you start](#before-you-start-seven-checks), so you find out before anything is
+[Before you start](#before-you-start-eight-checks), so you find out before anything is
 deployed.
 
 ---
@@ -68,8 +91,9 @@ deployed.
    push it to the **registry**, which is a store for images. The cluster downloads it from
    there.
 2. A **Helm chart** is a folder of YAML templates. It describes what should run: for the data
-   agent, four programs, a Postgres database with its disk, the internal addresses between
-   them, and one forwarding rule. The templates have blanks.
+   agent, four programs, a Postgres database and a Milvus with their disks, the internal
+   addresses between them, the doors from outside, and one forwarding rule. The templates
+   have blanks.
 3. A **values file** fills the blanks for one environment: which image tags, which database,
    which web address. There is one for stage and one for production. The chart is the same for
    both.
@@ -107,7 +131,11 @@ deployed.
 | `OutOfSync` / `Synced` | Argo CD's answer to "does the cluster equal Git?" |
 | `Missing` | The object is in Git but not yet in the cluster. Normal before the first Sync |
 | `Progressing` / `Healthy` / `Degraded` | Starting, running fine, or failing to start |
-| Sidecar | A small helper container that Istio adds to every pod. This is why a pod shows `2/2` containers although you deployed one |
+| Sidecar | A small helper container that Istio adds to a pod. This is why a pod shows `2/2` containers although you deployed one. The pods that hold data (Postgres, Milvus, etcd, MinIO, Attu) are deployed without it and show `1/1` |
+| Node | One machine of the cluster. Each node has an IP address of its own |
+| Door (`NodePort`) | One port number that is opened on every node and leads to one program. From outside the cluster the address is `<IP of any node>:<number>`. The forwarding rule of the gateway is for web pages under a path of the shared address. A door is for everything else: a database, or a web page that needs an address of its own |
+| etcd, MinIO | The two helpers Milvus cannot run without. etcd keeps the list of collections, MinIO keeps the vectors |
+| Attu | The web page for looking into Milvus |
 
 ---
 
@@ -133,15 +161,18 @@ Read from the files you gave me (`ARGOCD_DEFECT_DEPLOY.MD`, `ARGOCD_DEPLOYMENT.m
 The data agent follows the same pattern: a chart and one values file per environment, two
 Applications, the same Argo CD project and the same two namespaces.
 
-Four differences:
+Five differences:
 
 - **The data agent's deployment files are not in a repo of their own.** They live in the
   backend repo, in the folder `deploy/argocd/`. Nothing is added to the defect agent's repo.
   The price is two settings in Argo CD, made once: Argo CD has to be able to read the backend
   repo (B3), and project `dice` has to accept it (B4).
-- The data agent has four programs and a Postgres of its own, so its chart has five
-  Deployments. The defect agent has no database of its own: it keeps its data in a database on
-  DICE's Postgres.
+- The data agent has four programs, a Postgres of its own and a Milvus of its own, so its
+  chart has nine Deployments. The defect agent has no database of its own: it keeps its data
+  in a database on DICE's Postgres.
+- The data agent has doors from outside the cluster, for pgAdmin and Attu. Nothing in the
+  files you gave me shows that DICE or the defect agent has one, so this is new for this
+  cluster. Check 8 and C6 test it.
 - Its images are built and pushed by hand for now (Part A). GitHub Actions can come later.
 - Stage is synced by hand too, so that nothing happens before you press the button.
 
@@ -160,7 +191,9 @@ not copy that, because the defect agent's way is simpler and closer to what the 
 | MongoDB MCP server (port 10420) | Container on `10.240.35.180` | Pod `data-agent-mongodb-mcp` in the cluster |
 | Milvus MCP server (port 10422) | Container on `10.240.35.180` | Pod `data-agent-milvus-mcp` in the cluster |
 | Postgres (chats, accounts, admins) | `10.240.35.180:5432`, database `cosmoData` | Pod `data-agent-postgres` in the cluster, with its own disk. New and empty. The one on the server is not used any more |
-| Milvus | `10.240.35.180:19530` | Unchanged |
+| Milvus, with etcd and MinIO | Three containers on `10.240.35.180`, port 19530 | Pods `data-agent-milvus`, `data-agent-milvus-etcd` and `data-agent-milvus-minio` in the cluster, each with its own disk. New and empty, then filled with a copy of the server's data. The one on the server is not used any more |
+| Attu | Container on the server, `http://10.240.35.180:25110` | Pod `data-agent-attu` in the cluster, `http://<IP of a node>:30110` |
+| pgAdmin on your PC | Connects to `10.240.35.180:5432` | Connects to `<IP of a node>:30432`, and is asked for a password |
 | MongoDB | `dev.gtrai.sec.samsung.net:27017` | Unchanged |
 | Feature extractor | `10.240.28.235:24502` | Unchanged |
 | Object storage | Bucket `cosmo-storage` | Unchanged |
@@ -181,16 +214,25 @@ Gateway (platform-gateway)
    v
 --------------------------- inside the cluster ---------------------------
 frontend :13080  ->  backend :18080  ->  mongodb-mcp :10420  ->  MongoDB            (outside)
-                          |          ->  milvus-mcp  :10422  ->  Milvus             (outside)
+                          |          ->  milvus-mcp  :10422  ->  milvus :19530      (inside)
                           |                                  ->  feature extractor  (outside)
                           |                                  ->  object storage     (outside)
                           +->  postgres :5432, with its own disk                    (inside)
                           +->  object storage                                       (outside)
                           +->  language model, mlp-service.n10.sr-cloud.com         (outside)
+
+milvus :19530  ->  etcd :2379 and MinIO :9000, each with its own disk               (inside)
+attu :3000     ->  milvus :19530                                                    (inside)
+
+Your PC, not through the gateway but through a door on any node:
+   pgAdmin  ->  <node IP>:31432 (stage)  or  :30432 (production)  ->  postgres :5432
+   Browser  ->  <node IP>:31110 (stage)  or  :30110 (production)  ->  attu :3000
+   Copying  ->  <node IP>:31530 (stage)  or  :30530 (production)  ->  milvus :19530
 ```
 
-Only the frontend is reachable from a browser. The backend, the two MCP servers and Postgres
-have internal names only. Postgres cannot be reached from outside the cluster at all.
+Through the gateway only the frontend is reachable. The backend, the two MCP servers, etcd
+and MinIO have internal names only. Postgres, Attu and Milvus have an internal name and, in
+addition, a door from outside.
 
 ---
 
@@ -204,6 +246,10 @@ have internal names only. Postgres cannot be reached from outside the cluster at
 | Values file | `deploy/argocd/environments/stage/data-agent.yaml` | `deploy/argocd/environments/production/data-agent.yaml` |
 | Secret (made by hand) | `data-agent-stage-secrets` | `data-agent-prod-secrets` |
 | Postgres | Pod `data-agent-postgres` in `dice-stage`, database `data_agent`, new and empty | Pod `data-agent-postgres` in `dice`, database `data_agent`, new and empty |
+| Milvus | Pod `data-agent-milvus` in `dice-stage`. New and empty, then a copy of the server's data (C7) | Pod `data-agent-milvus` in `dice`. New and empty, then a copy of the server's data (D7) |
+| Door for pgAdmin | `<IP of a node>:31432` | `<IP of a node>:30432` |
+| Door for Attu | `http://<IP of a node>:31110` | `http://<IP of a node>:30110` |
+| Door for Milvus itself | Host `<IP of a node>`, port `31530`, database `cosmoData`, no user and no password | Host `<IP of a node>`, port `30530`, database `cosmoData`, no user and no password |
 | Database password | Invented by you in C1 | Invented by you in D1, a different one |
 | Forwarding rule (`VirtualService`) | `data-agent-stage` | `data-agent` |
 | Signing secret is copied from | Secret `dice-stage-runtime`, key `service-jwt` | Secret `dice-runtime`, key `service-jwt` |
@@ -213,14 +259,15 @@ The same in both:
 
 | Thing | Value |
 |---|---|
-| Git repo and branch | The backend repo on the company GitHub, `cosmo-data-agent-backend`, branch `main` |
+| Git repo and branch | The backend repo on the company GitHub, `cosmo-data-agent-backend`, branch `master` |
 | Folder with all deployment files | `deploy/argocd/` |
 | Chart folder | `deploy/argocd/charts/data-agent` |
 | Argo CD project | `dice` |
 | Registry | `dice-docker-local.bart.sec.samsung.net` |
 | Images you build | `cosmo-data-agent-backend`, `cosmo-data-agent-frontend`, `cosmo-mongodb-mcp-server`, `cosmo-milvus-mcp-server` |
-| Image that is not yours | `docker-remote.bart.sec.samsung.net/postgres:16-alpine`. Nothing to build |
-| Objects the chart creates | Deployments and Services `data-agent-backend`, `data-agent-frontend`, `data-agent-mongodb-mcp`, `data-agent-milvus-mcp`, `data-agent-postgres`, the disk claim `data-agent-postgres-data`, and one `VirtualService` |
+| Images that are not yours | `postgres:17-alpine`, `milvusdb/milvus:v2.4.5`, `minio/minio:RELEASE.2023-03-20T20-16-18Z` and `zilliz/attu:v2.6.1` from `docker-remote.bart.sec.samsung.net`, and `coreos/etcd:v3.5.5` from `quay-docker-remote.bart.sec.samsung.net`. The last four are exactly what the server runs. Nothing to build |
+| Objects the chart creates | Nine Deployments: `data-agent-backend`, `data-agent-frontend`, `data-agent-mongodb-mcp`, `data-agent-milvus-mcp`, `data-agent-postgres`, `data-agent-milvus`, `data-agent-milvus-etcd`, `data-agent-milvus-minio`, `data-agent-attu`. Eight internal Services with the same names (all but Attu). Three doors: `data-agent-postgres-external`, `data-agent-attu-external`, `data-agent-milvus-external`. Four disk claims: `data-agent-postgres-data`, `data-agent-milvus-data`, `data-agent-milvus-etcd-data`, `data-agent-milvus-minio-data`. One `VirtualService` |
+| IP of a node | Kubernetes Dashboard, "Nodes" in the left menu (under "Cluster"), click one, line "InternalIP". Any node will do, for every door. You write one down in Check 8 |
 
 ---
 
@@ -232,8 +279,8 @@ You asked for one way, not a list of options. These are the choices built into t
    2026-11-26: not the defect agent's repo, no new repo, and one place for all four programs
    instead of one per program. One place keeps it at one chart and two Applications. It has
    three consequences:
-   - Argo CD reads one fixed branch, `main`. Deployment files count only there. The rule is at
-     the start of [Part B](#part-b-put-the-deployment-files-on-branch-main).
+   - Argo CD reads one fixed branch, `master`. Deployment files count only there. The rule is at
+     the start of [Part B](#part-b-put-the-deployment-files-on-branch-master).
    - The backend repo also holds the settings of the frontend and of the two MCP servers.
    - A new image tag is a commit in the backend repo, also when the new image is the
      frontend's.
@@ -249,8 +296,9 @@ You asked for one way, not a list of options. These are the choices built into t
    Postgres, which is what the defect agent does, so that the data agent depends on no other
    product's database.
 
-   Milvus and MongoDB are a different case and stay where they are. They are the data the
-   agent looks into, not its own memory.
+   MongoDB is a different case and stays where it is. It is data the agent looks into, not
+   its own memory. Until 2026-11-29 this guide said the same about Milvus. Point 10 changes
+   that.
 
 3. **Stage and production each have their own database.** It follows from point 2, because
    each namespace gets its own Postgres pod. It also has to be so, for two reasons from the
@@ -272,10 +320,13 @@ You asked for one way, not a list of options. These are the choices built into t
 5. **How the database is set up, and why.**
    - **Its data is on a disk that Argo CD never deletes**, not even when the Application is
      deleted. The claim carries the same two markings as the disk of DICE's own database.
-   - **The disk comes from the storage class `nfs-csi`, and the image is `postgres:16-alpine`.**
-     I chose both because the defect agent already runs exactly this image on exactly this
-     kind of disk in this cluster (its Temporal database), so the combination is known to work
-     here.
+   - **The disk comes from the storage class `nfs-csi`, and the image is `postgres:17-alpine`.**
+     The disk is the kind the defect agent's Temporal database uses in this cluster, with the
+     same image one version older (`16-alpine`), so the combination is known to work here.
+     The version is 17 because the Postgres on `10.240.35.180` is 17 (Check 6, 2026-11-29).
+     The backend runs on that version today, and copying data into an older version than it
+     came from is not supported. The version has to be right before the first start: changing
+     it later means moving the data.
    - **It has a password**, which you invent and put into the Secret. The backend could not
      send a database password before. I added that setting on 2026-11-26
      (`POSTGRESQL_DB_PASSWORD`, in `common/config.py` and
@@ -301,7 +352,8 @@ You asked for one way, not a list of options. These are the choices built into t
    program when that other system is slow. The backend opens its port only after it has reached
    Postgres and created its tables, so "the port is open" already means "it started properly".
    The frontend is asked for a real page instead, which also catches an image built with the
-   wrong base path. Postgres is asked with its own tool, `pg_isready`.
+   wrong base path. Postgres is asked with its own tool, `pg_isready`. Milvus and MinIO are
+   asked for their own health pages.
 
 8. **One backend, and `Recreate`.** Because of the lock reset in point 3, the old backend pod
    is stopped before the new one starts. A deploy therefore interrupts the backend for about
@@ -312,26 +364,79 @@ You asked for one way, not a list of options. These are the choices built into t
    same name as the rule you made by hand (`data-agent`). When Argo CD applies it, the existing
    rule is overwritten in place. There is no moment with two rules or with none.
 
+10. **The data agent gets a Milvus of its own in the cluster, one for stage and one for
+    production.** You decided both on 2026-11-29. Each is the same set that runs on the
+    server: Milvus `v2.4.5` in its "standalone" form, etcd `v3.5.5`, MinIO, and Attu `v2.6.1`,
+    with the settings of Milvus's own docker-compose file. I kept the versions and the layout
+    on purpose. It is the combination your data was written with.
+    - **A new Milvus is empty.** You decided on 2026-11-29 that the data is copied from the
+      server, and that you do the copy yourself, outside this guide. C7 (stage) and D7
+      (production) give the address to copy to, and say what has to be there afterwards. The
+      copy comes before the tests and before the switch.
+    - **The Milvus MCP server reads the Milvus of its own environment.** The chart sets the
+      address. Stage no longer reads production's vectors.
+    - **Milvus and its MinIO have no password**, as on the server. MinIO has no door: only
+      pods inside the cluster reach it. Milvus has a door (next point).
+    - **Three more disks per environment**, all of the kind `nfs-csi` and all protected like
+      the Postgres disk. I did not use the two `rook-ceph` kinds from your Check 7. A note in
+      the DICE chart says that an incident in the `rook-cephfs` pool once took a database
+      down, and that DICE keeps its own database on `nfs-csi` because of it.
+
+11. **Doors from your PC are Services of type `NodePort`.** You asked on 2026-11-29 to reach
+    Attu and Postgres from your PC. The gateway cannot do that: it forwards web pages under a
+    path of the shared address. Postgres is not a web page, and Attu cannot live under a
+    path. A door gives each of them an address of the kind you use today, an IP and a port.
+    - Three doors per environment: Postgres (for pgAdmin), Attu (for a browser), and Milvus
+      itself (for copying the data in, and for programs outside the cluster that write
+      vectors).
+    - The numbers are fixed, so that the addresses never change: 31432, 31110 and 31530 on
+      stage, 30432, 30110 and 30530 in production.
+    - **What a door exposes.** Everyone in the company network who knows the address can use
+      it. Postgres asks for its password. Attu and Milvus ask for nothing, so whoever reaches
+      them can read and delete vectors. This is how it is on the server today, where ports
+      25110 and 19530 are open. It is not something new. A door is one line in the values
+      file, and the number 0 closes it.
+
+12. **The pods that hold data run without the Istio sidecar**: Postgres, Milvus, etcd, MinIO
+    and Attu. A door leads from outside straight to a pod. A sidecar can be set up to refuse
+    visitors that do not come from another sidecar, and that setting I cannot see. Without
+    the sidecar a door works either way, and the four programs still reach the databases.
+    It is one switch, `dataPodsIstioSidecar`, in the chart's `values.yaml`.
+
 ### What stage shares with production
 
 Read this once, so it does not surprise you later. Stage has its own chats, accounts and
-admins. Everything else is the same as production, because there is only one of each:
+admins, and its own Milvus with its own copy of the vectors. The rest is the same as
+production, because there is only one of each:
 
 | Shared | Consequence |
 |---|---|
-| MongoDB, Milvus | A question on stage reads the real data. A tool call that changes data changes the real data |
+| MongoDB | A question on stage reads the real data. A tool call that changes data changes the real data |
 | Bucket `cosmo-storage` | Files uploaded on stage are stored next to the production ones, under their own session IDs |
 | Language model | Stage questions use the same model service and quota |
 
-If separate stage copies of MongoDB or Milvus exist, the addresses to change are the
-`mongodbMcp.env` and `milvusMcp.env` lines of `deploy/argocd/environments/stage/data-agent.yaml`.
+If a separate stage copy of MongoDB exists, the address to change is in the `mongodbMcp.env`
+lines of `deploy/argocd/environments/stage/data-agent.yaml`.
 
 ---
 
-## Before you start: seven checks
+## Before you start: eight checks
 
 Do these first. Each takes a few minutes, and each one can stop the whole plan, so it is better
 to know now.
+
+**Results, 2026-11-29.** You ran all seven.
+
+| Check | Result |
+|---|---|
+| 1. Registry | Not passed yet. Your own account was refused (`Bad Credentials`). Part A needs the build account (`DOCKER_USERNAME`, `DOCKER_PASSWORD`) and the answer `Login Succeeded` |
+| 2. Branch and Argo CD | Passed. The branch is `master`, not `main`. This guide and the two Application files say `master` now |
+| 3. `/data-agent` free on stage | Passed |
+| 4. Stage login | Steps 1 and 2 passed. Step 3 is open: the form has to be sent with its button |
+| 5. Outside systems | Passed, three times `True` |
+| 6. Values | Passed. Every line of the two values files equals the server. The server's Postgres is version 17, so the chart uses 17 too |
+| 7. Disk and command line | Passed |
+| 8. The Milvus on the server, and a node's address | New on 2026-11-29. Not run yet |
 
 ### Check 1. Can you push images to the registry?
 
@@ -353,12 +458,12 @@ write permission there. The defect agent uses a build account for this (the GitH
 `DOCKER_USERNAME` and `DOCKER_PASSWORD` in its workflows). Ask the person who manages them for
 write permission for your account, or for that account.
 
-### Check 2. Can you change branch `main` of the backend repo, and Argo CD's settings?
+### Check 2. Can you change branch `master` of the backend repo, and Argo CD's settings?
 
 1. Open the backend repo `cosmo-data-agent-backend` on the company GitHub and open the branch
    selector at the top left of the file list.
-   **You should see:** a branch called `main`.
-2. With `main` selected, open a small file, for example `README.md`, and look for the pencil
+   **You should see:** a branch called `master`.
+2. With `master` selected, open a small file, for example `README.md`, and look for the pencil
    symbol at the top right of the file. Do not change anything.
    **You should see:** the pencil can be pressed. If GitHub says the branch is protected,
    changes to it go through a pull request. That works too. It is one more click each time.
@@ -367,7 +472,7 @@ write permission for your account, or for that account.
    project `dice` in it. Open `dice`. The boxes on that page should offer an `EDIT` button. Do
    not change anything yet.
 
-If there is no `main`, or it is not yours to change, read the last paragraph of B2: any branch
+If there is no `master`, or it is not yours to change, read the last paragraph of B2: any branch
 that keeps its name will do. If step 3 is not possible with your account, ask the person who
 can do B3 and B4 for you.
 
@@ -387,7 +492,9 @@ can do B3 and B4 for you.
    login service answers under `/auth` on the stage address.
 2. Open `https://stage.gtrai.sec.samsung.net/auth/login`.
    **You should see:** a small form that asks for a login ID. That is the login simulator.
-   Type your own login ID in lower case.
+   Type your own login ID in lower case, without `@samsung.com`. If there is a second box,
+   leave it on `User`. Then press the blue button `로그인`. Only the button logs you in.
+   The browser then goes to another page, usually the stage home page. That is expected.
 3. Open `https://stage.gtrai.sec.samsung.net/auth/session` again.
    **You should see:** `"authenticated":true` and your ID.
 
@@ -401,8 +508,8 @@ on.
 
 ### Check 5. Do the outside systems accept connections from other machines?
 
-On the server the Milvus MCP container reaches Milvus on the same machine. From the cluster the
-MCP pods come over the network, and a firewall could refuse them. From your company PC, in
+On the server the containers reach most of these systems on the same machine. From the cluster
+the MCP pods come over the network, and a firewall could refuse them. From your company PC, in
 PowerShell:
 
 ```powershell
@@ -419,7 +526,8 @@ case open the port on that machine first, the way port 13080 was opened
 (`sudo firewall-cmd --add-port=19530/tcp --permanent`, then `sudo firewall-cmd --reload`, or
 `sudo ufw allow 19530/tcp`).
 
-Postgres is not in this list. The database is inside the cluster.
+Postgres is not in this list. The database is inside the cluster. Since 2026-11-29 Milvus is
+inside the cluster too, so its line (port 19530) no longer matters for the pods.
 
 ### Check 6. Do the values I wrote match what runs today?
 
@@ -475,7 +583,8 @@ Milvus MCP `config.yaml`:
 | Line | Goes to | Name there |
 |---|---|---|
 | `server_port` | Nowhere. The chart sets 10422 | |
-| `milvus.host`, `.port`, `.db_name` | Values file, `milvusMcp.env` | `MILVUS_HOST`, `MILVUS_PORT`, `MILVUS_DB_NAME` |
+| `milvus.host`, `.port` | Nowhere. The chart points the MCP server at the Milvus pod of the same environment | |
+| `milvus.db_name` | Values file, `milvusMcp.env` | `MILVUS_DB_NAME` |
 | `milvus.user`, `.password` | Nowhere, as long as both are empty | If they are not empty, tell me. The chart does not pass them yet |
 | `feature_extractor.host`, `.port` | Values file, `milvusMcp.env` | `FEATURE_EXTRACTOR_HOST`, `FEATURE_EXTRACTOR_PORT` |
 | `object_storage.*` | As for the backend | The chart gives both programs the same bucket and the same two keys |
@@ -504,6 +613,55 @@ me. The chart assumes they are the same, as they are in the repos.
 If there is no such button, look in Argo CD: click a pod there and look for a tab `TERMINAL`.
 If neither exists, tell me before you start. There is another way to do C5 and D5, but it is
 not written here.
+
+### Check 8. The Milvus on the server, and the address of a node
+
+Added on 2026-11-29, for Milvus and for the doors. Three small things.
+
+1. **How much memory and disk today's Milvus uses.** On the server `10.240.35.180`:
+
+   ```bash
+   sudo docker stats --no-stream milvus-standalone milvus-etcd milvus-minio attu
+   sudo docker inspect milvus-standalone milvus-etcd milvus-minio --format '{{.Name}}{{range .Mounts}}  {{.Source}}{{end}}'
+   ```
+
+   The first line shows the memory each of the four uses now, in the column `MEM USAGE`. The
+   second prints, for each of the three, the folder on the server where it keeps its data.
+   Ask for the size of each folder it printed:
+
+   ```bash
+   sudo du -sh /the/folder/that/was/printed
+   ```
+
+   **Tell me:** the four `MEM USAGE` values and the three sizes. The chart starts with at most
+   8 GB of memory for Milvus, and with disks of 20 GB (Milvus), 5 GB (etcd) and 50 GB (MinIO).
+   If the server uses more, I raise the numbers before the first Sync.
+
+2. **The IP address of a node.** In the Kubernetes Dashboard, open "Nodes" in the left menu
+   (under "Cluster") and click any node.
+   **You should see:** a line "InternalIP" with an address that looks like `10.x.x.x`. Write
+   it down. It is the first half of every door address. This guide writes it as `NODE-IP`.
+   Any node will do, for all three doors.
+
+   If the left menu has no "Nodes", open any pod instead. Its page has a line "Node" with a
+   link to the same node page.
+
+3. **Does a door of this kind reach your PC at all?** The cluster most likely has one
+   already. In the Dashboard, set the namespace selector to "All namespaces" and open
+   "Services". Look for a line whose type is `NodePort` or `LoadBalancer`, for example
+   `istio-ingressgateway` in namespace `istio-system`. Among its ports there is a number
+   between 30000 and 32767. From your PC, in PowerShell, with that number:
+
+   ```powershell
+   Test-NetConnection NODE-IP -Port THE-NUMBER
+   ```
+
+   **You should see:** `TcpTestSucceeded : True`. Then doors work between your PC and the
+   cluster.
+
+   If you find no such line, skip this step. C6 is then the first test. If the answer is
+   `False`, tell me before Part C. Attu and pgAdmin then need another way in. Everything else
+   in this guide is not affected.
 
 ---
 
@@ -710,24 +868,24 @@ is what makes "go back to the previous version" reliable.
 
 ---
 
-## Part B: put the deployment files on branch `main`
+## Part B: put the deployment files on branch `master`
 
 The deployment files of all four programs and of the database live in the backend repo, in one
 folder: `deploy/argocd/`. No new repo is created, and nothing is added to the defect agent's repo.
 
-**The one rule.** Argo CD reads the folder `deploy/argocd/` on branch `main` of the backend
+**The one rule.** Argo CD reads the folder `deploy/argocd/` on branch `master` of the backend
 repo, and nothing else.
 
-- A change to a tag or a setting counts only when it is on `main`. On any other branch it does
+- A change to a tag or a setting counts only when it is on `master`. On any other branch it does
   nothing in the cluster.
-- Change the files in `deploy/argocd/` on `main` only, never on a working branch. Two versions
-  of the same file are what makes a later merge into `main` complain.
+- Change the files in `deploy/argocd/` on `master` only, never on a working branch. Two versions
+  of the same file are what makes a later merge into `master` complain.
 - The rest of the repo does not matter to Argo CD. Pushing code changes nothing in the cluster.
   Code reaches the cluster only as an image (Part A) whose tag you write into a values file.
 
-The easiest way to change a file on `main` needs no Git commands: on the repo's web page,
-select branch `main`, open the file, press the pencil symbol, change the line, and press
-"Commit changes". Your working branch on your PC is not involved. D2, D6 and every later
+The easiest way to change a file on `master` needs no Git commands: on the repo's web page,
+select branch `master`, open the file, press the pencil symbol, change the line, and press
+"Commit changes". Your working branch on your PC is not involved. D2, D8 and every later
 deploy use this.
 
 ### B1. Fill in three things
@@ -739,6 +897,13 @@ In the folder `deploy/argocd/`:
    with the owner of the backend repo on the company GitHub. The line then holds the address
    `https://github.sec.samsung.net/<owner>/cosmo-data-agent-backend.git`. **Write that address
    down.** It is needed again in B3 and B4, and has to be spelled exactly the same there.
+
+   Where to read the owner: open the repo `cosmo-data-agent-backend` on the company GitHub
+   and look at the address bar. It has the form
+   `https://github.sec.samsung.net/SOMETHING/cosmo-data-agent-backend`, and `SOMETHING` is the
+   owner. For the defect agent's repo, for example, it is `GT8-AutomationVision`. The green
+   "Code" button on that page, tab "HTTPS", shows the complete address ending in `.git`,
+   ready to copy.
 2. **The four tags.** In `deploy/argocd/environments/stage/data-agent.yaml`, put the tags from
    A6 into the four lines that say `tag: ""`. Keep the quotes: `tag: "2026.11.26-7561e6b"`.
    Each tag belongs to its own block: `backend:`, `frontend:`, `mongodbMcp:`, `milvusMcp:`.
@@ -749,24 +914,24 @@ In the folder `deploy/argocd/`:
 Leave the four `tag: ""` lines of `deploy/argocd/environments/production/data-agent.yaml`
 empty for now. Production gets its tags in D2.
 
-### B2. Bring the folder to branch `main`
+### B2. Bring the folder to branch `master`
 
-The folder has to arrive on branch `main` of the backend repo on the company GitHub. If you
-normally bring changes to `main` by merging your working branch or through a pull request, do
+The folder has to arrive on branch `master` of the backend repo on the company GitHub. If you
+normally bring changes to `master` by merging your working branch or through a pull request, do
 it that way. What counts is the result. Done directly, in a copy of the company repo, it is:
 
 ```bash
-git checkout main
-git pull origin main
+git checkout master
+git pull origin master
 # copy the folder deploy/argocd into the repo here, if it is not there yet
 git add deploy/argocd
-git status                # should list twelve new files, all under deploy/argocd/
+git status                # should list fourteen new files, all under deploy/argocd/
 git commit -m "Add Argo CD deployment files for the data agent"
-git push origin main
+git push origin master
 git checkout -            # back to the branch you were on
 ```
 
-**You should see:** on the repo's web page, with branch `main` selected, this folder:
+**You should see:** on the repo's web page, with branch `master` selected, this folder:
 
 ```
 deploy/argocd/
@@ -783,6 +948,8 @@ deploy/argocd/
                 mongodb-mcp.yaml
                 milvus-mcp.yaml
                 postgres.yaml
+                milvus.yaml
+                external-access.yaml
                 virtualservice.yaml
     environments/
         stage/
@@ -797,10 +964,10 @@ deploy/argocd/
 | `environments/` | The settings of each environment: tags, addresses, database | Argo CD |
 | `applications/` | The text of the two Argo CD Applications | Only you. You paste it into Argo CD in C2 and D3. It is kept in the repo so that it is not lost |
 
-If the company repo has no branch `main`, or `main` is not yours to change: use another branch
+If the company repo has no branch `master`, or `master` is not yours to change: use another branch
 that keeps its name (not one with a date in it), put the folder there, and write that branch's
-name instead of `main` in the `targetRevision` line of both Application files. Everything this
-guide says about `main` then applies to that branch.
+name instead of `master` in the `targetRevision` line of both Application files. Everything this
+guide says about `master` then applies to that branch.
 
 ### B3. Let Argo CD read the backend repo
 
@@ -865,7 +1032,8 @@ Application points to it so far.
 
 ## Part C: stage
 
-Nobody is interrupted in Part C. Stage is new from top to bottom, including its database.
+Nobody is interrupted in Part C. Stage is new from top to bottom, including its database and
+its Milvus.
 
 ### C1. Create the stage Secret
 
@@ -875,9 +1043,10 @@ First invent a password for the stage database. On the server, or on any Linux m
 openssl rand -hex 24
 ```
 
-It prints 48 random characters. That is the password. Nobody has to remember or type it again:
-Postgres takes it when it starts for the first time, and the backend reads it from the same
-Secret.
+It prints 48 random characters. That is the password. Postgres takes it when it starts for
+the first time, and the backend reads it from the same Secret. You type it once more, into
+pgAdmin (C6). You do not have to keep it anywhere: the Secret shows it again whenever you
+press the eye symbol.
 
 In the Kubernetes Dashboard:
 
@@ -934,6 +1103,8 @@ Four things to get right:
 **You should see:** `data-agent-stage-secrets` in the list of Secrets of `dice-stage`, with
 eight entries.
 
+Milvus needs no entry in the Secret. It has no password (Decisions, point 10).
+
 To correct one of the other seven values later: delete the Secret, create it again from this
 text with the **same** database password, and restart the pods. Editing a Secret in place shows
 the base64 form, which is easy to get wrong.
@@ -961,7 +1132,7 @@ spec:
   project: dice
   source:
     repoURL: https://github.sec.samsung.net/YOUR-ORG/cosmo-data-agent-backend.git
-    targetRevision: main
+    targetRevision: master
     path: deploy/argocd/charts/data-agent
     helm:
       releaseName: data-agent
@@ -982,9 +1153,16 @@ automatic sync.
 **You should see:** a new tile `data-agent-stage` with `Missing` and `OutOfSync`. That is
 correct. Nothing is running yet: creating the Application only tells Argo CD where to look.
 
-Click the tile. The picture shows twelve objects that Argo CD *would* create: five Deployments
-(the four programs and Postgres), five Services, one disk claim (`PersistentVolumeClaim`) and
-one `VirtualService`. The `DIFF` button (`APP DIFF` in older versions) shows their full text.
+Click the tile. The picture shows 25 objects that Argo CD *would* create:
+
+- nine Deployments: the four programs, Postgres, and the four parts of Milvus
+  (`data-agent-milvus`, `data-agent-milvus-etcd`, `data-agent-milvus-minio`,
+  `data-agent-attu`),
+- eleven Services: eight internal ones, and the three doors, whose names end in `-external`,
+- four disk claims (`PersistentVolumeClaim`): one for Postgres and three for Milvus,
+- one `VirtualService`.
+
+The `DIFF` button (`APP DIFF` in older versions) shows their full text.
 This is the moment where real Helm reads my templates for the first time. If something in them
 is wrong, the tile shows an error here, and nothing has been changed.
 
@@ -992,17 +1170,22 @@ is wrong, the tile shows an error here, and nothing has been changed.
 
 Press `SYNC`, leave everything as offered, press `SYNCHRONIZE`.
 
-**You should see**, within about three minutes:
+**You should see**, within about ten minutes:
 
 - The tile turns to `Synced` and `Healthy`.
-- The disk claim `data-agent-postgres-data` is green. It has received its disk.
-- Under each of the five Deployments there is one pod, green, with `2/2` (the program and the
-  Istio sidecar). `1/1` is fine too. It means this namespace adds no sidecar.
-- The first start takes longer than later ones, because the machine has to download the images.
+- The four disk claims are green. Each has received its disk.
+- Under each of the nine Deployments there is one pod, green.
+  - The four programs show `2/2` (the program and the Istio sidecar). `1/1` is fine too. It
+    means this namespace adds no sidecar.
+  - The five data pods (Postgres, Milvus, etcd, MinIO, Attu) show `1/1`. They are deployed
+    without the sidecar on purpose.
+- The first start takes longer than later ones, because the machine has to download the
+  images. The Milvus image is large.
 
-**The backend pod may restart two or three times in the first minutes. That is normal.** It
-starts faster than Postgres, finds no database yet, stops, and is started again until Postgres
-is up. Wait three minutes before you call it a problem.
+**The backend pod and the Milvus pod may restart two or three times in the first minutes.
+That is normal.** The backend starts faster than Postgres, and Milvus starts faster than etcd
+and MinIO. Each stops when it does not find what it needs, and is started again until it
+does. Wait five minutes before you call it a problem.
 
 Then look at two logs. Click the pod under `data-agent-postgres`, tab `LOGS`, container
 `postgres`.
@@ -1023,8 +1206,12 @@ Session run locks were reset to idle state: session table is ready
 User tables are ready: user_accounts, user_access_log, user_admins
 ```
 
-The backend has created its tables in the new, empty database. If a pod stays red or yellow,
-go to [If something goes wrong](#if-something-goes-wrong).
+The backend has created its tables in the new, empty database.
+
+Milvus needs no look at its log. Its pod turns green only when Milvus itself reports that it
+works. It is empty at this point, so questions that need Milvus fail until C7 is done.
+
+If a pod stays red or yellow, go to [If something goes wrong](#if-something-goes-wrong).
 
 ### C4. First look in the browser
 
@@ -1061,40 +1248,122 @@ Back in the browser, press "Check again".
 
 **You should see:** the data agent.
 
-### C6. Test on stage
+### C6. The doors: Attu and pgAdmin from your PC
+
+You need the IP address of a node from Check 8. This guide writes it as `NODE-IP`.
+
+**Are the three doors open?** From your PC, in PowerShell:
+
+```powershell
+Test-NetConnection NODE-IP -Port 31110
+Test-NetConnection NODE-IP -Port 31432
+Test-NetConnection NODE-IP -Port 31530
+```
+
+**You should see:** `TcpTestSucceeded : True` three times. If not, look at the rows about
+doors in [If something goes wrong](#if-something-goes-wrong).
+
+**Attu.** Open `http://NODE-IP:31110` in a browser. It is `http`, not `https`.
+
+**You should see:** the Attu start page with a form. The field for the Milvus address already
+contains `data-agent-milvus:19530`. Leave it as it is, leave user and password empty, and
+press "Connect". Attu then shows one database, `default`, with no collections. That is
+correct: this Milvus is new.
+
+The address in the form is the name of Milvus inside the cluster. It is right, because Attu
+itself runs inside the cluster. Do not replace it with the node's IP.
+
+**pgAdmin.** In pgAdmin on your PC, right-click "Servers", then "Register", "Server...".
+
+| Tab | Field | Value |
+|---|---|---|
+| General | Name | `data-agent stage` |
+| Connection | Host name/address | `NODE-IP` |
+| Connection | Port | `31432` |
+| Connection | Maintenance database | `data_agent` |
+| Connection | Username | `postgres` |
+| Connection | Password | The entry `postgres-password` of the Secret `data-agent-stage-secrets`. Dashboard, namespace `dice-stage`, "Secrets", the eye symbol |
+
+Press "Save".
+
+**You should see:** the server opens. Under "Databases", `data_agent`, "Schemas", `public`,
+"Tables" are the tables the backend created, among them `user_admins` with your row from C5.
+
+Through this door pgAdmin has every right on the stage database. What you change or delete
+there is changed or deleted.
+
+### C7. Copy the data into the stage Milvus
+
+The stage Milvus is empty. You copy the collections from the Milvus on `10.240.35.180`
+yourself, in your own way. This step only gives the address to copy to.
+
+| | Stage Milvus |
+|---|---|
+| Host | `NODE-IP`, the IP address of a node (Check 8) |
+| Port | `31530` |
+| Database | `cosmoData` |
+| User, password | None. Leave both empty |
+| Written as one address | `http://NODE-IP:31530` |
+
+Four things to know:
+
+- **The address exists only after the first Sync (C3)**, and it works from outside the
+  cluster: from your PC and from the server `10.240.35.180`. C6 has tested it.
+- **The database `cosmoData` does not exist yet.** A new Milvus has one database, `default`.
+  Create `cosmoData` first, with your copy tool or in Attu of stage, and put the collections
+  into it. The Milvus MCP server looks into `cosmoData` and nowhere else. The name is the
+  line `MILVUS_DB_NAME` in the values file.
+- **A collection can only be searched when it has its index and is loaded**, as on the
+  server. If your copy does not do both, do them in Attu afterwards.
+- **A program inside the cluster uses another address** for the same Milvus: host
+  `data-agent-milvus.dice-stage.svc.cluster.local`, port `19530`. The door is for everything
+  outside the cluster.
+
+**You should see** afterwards, in Attu of stage (`http://NODE-IP:31110`): the database
+`cosmoData` with the same collections and the same entity counts as in Attu on the server
+(`http://10.240.35.180:25110`).
+
+Until this step is done, rows 4 and 11 of the test in C8 cannot pass. The other rows can.
+
+### C8. Test on stage
 
 | # | Do this | You should see | What it proves |
 |---|---|---|---|
 | 1 | Ask a short question | An answer | The backend reaches the language model with the keys from the Secret |
 | 2 | Look at the chat list after the first answer | The chat has a title | The title model and its keys |
 | 3 | Ask something that needs MongoDB, the way you tested on the server | A real answer, not a tool error | Backend, MongoDB MCP pod, MongoDB |
-| 4 | Ask something that needs Milvus, for example a search with an image | A real answer | Backend, Milvus MCP pod, Milvus, feature extractor |
+| 4 | After C7: ask something that needs Milvus, for example a search with an image | A real answer | Backend, Milvus MCP pod, the stage Milvus with its copied data, feature extractor |
 | 5 | Ask a question with an image, then reload the page | The image is shown again | Object storage, in both directions |
 | 6 | Ask the longest realistic question you have | The answer arrives, however long it takes | Nothing on the way cuts long requests |
 | 7 | Open the admin page, then the access log | Your visits, with the address of your PC | See the note below |
 | 8 | Ask a colleague who is on the stage allow list to open the address | "Waiting for approval" for them, and they appear in your waiting list | The approval flow |
 | 9 | In Argo CD, click the three dots on the Deployment `data-agent-backend`, "Restart". Wait for green, then reload the page | Your chats are still there | Chats are in the database, not in the backend pod |
 | 10 | The same "Restart" on the Deployment `data-agent-postgres`. Wait until the Postgres pod and the backend pod are green again, then reload the page | Your chats are still there, and you are still an admin | **The disk works.** The database survives the loss of its pod |
+| 11 | After C7: the same "Restart" on the three Deployments `data-agent-milvus-etcd`, `data-agent-milvus-minio` and `data-agent-milvus`, one after the other. Wait until all three pods are green again, then look at Attu | The database `cosmoData`, its collections and their entity counts are still there | **The three Milvus disks work** |
 
-Row 10 is the most important one in this table. A database that forgets everything when its
-pod is replaced would look fine in every other row. Do not go on to production before row 10
-has passed.
+Rows 10 and 11 are the most important ones in this table. A database that forgets everything
+when its pod is replaced would look fine in every other row. Do not go on to production before
+both have passed.
 
 Note for row 7. If the access log shows `127.0.0.6` or an address that is not your PC's, the
 rest still works. Tell me what it shows. It concerns one setting, `FORWARDED_ALLOW_IPS`, which
 I could only set from Istio's documentation.
 
-When rows 1 to 6 and row 10 pass, the four tags in the stage values file are a tested version,
-and production can get exactly these.
+When rows 1 to 6 and rows 10 and 11 pass, the four tags in the stage values file are a tested
+version, and production can get exactly these.
 
 ---
 
 ## Part D: production
 
-D1 to D5 interrupt nobody. The switch is D6.
+D1 to D7 interrupt nobody. The switch is D8.
 
-**Production starts with an empty database.** It does not use the Postgres on
-`10.240.35.180`. Know what that means before you go on:
+**Production starts with an empty Milvus.** You fill it in D7 with a copy of the server's
+data, before anybody is sent to the cluster. Do not do the switch (D8) before D7 is done.
+With an empty Milvus every search finds nothing.
+
+**Production starts with an empty Postgres database** as well, and that one is not filled. It
+does not use the Postgres on `10.240.35.180`. Know what that means before you go on:
 
 - **Accounts and approvals start again.** After the switch, everyone except you sees "Waiting
   for approval" once, and you approve them on the admin page. You make yourself the first
@@ -1103,14 +1372,11 @@ D1 to D5 interrupt nobody. The switch is D6.
   stay in the Postgres on `10.240.35.180`, untouched.
 
 If people should keep their chats and approvals, the data can be copied into the new database
-before the switch. That is not part of this guide. Tell me before D6 if you want it, together
-with the Postgres version on the server, which this prints:
+before the switch. That is not part of this guide. Tell me before D8 if you want it. The
+Postgres on the server is version 17 (Check 6) and the one in the cluster is 17 too, so a copy
+is possible.
 
-```bash
-sudo docker exec data_agent_backend python -c "import asyncio; from data_agent.infra import PostgreSQLClient; print(asyncio.run(PostgreSQLClient().fetch_one('SELECT version()')))"
-```
-
-Tell people the time of D6 beforehand, and what the two points above mean for them. An answer
+Tell people the time of D8 beforehand, and what the two points above mean for them. An answer
 that is being written at that moment is cut.
 
 ### D1. Create the production Secret
@@ -1154,9 +1420,9 @@ As on stage, the database password is fixed at the first start. Do not change th
 
 ### D2. Give production the tested tags
 
-This is a change on branch `main` (the rule at the start of
-[Part B](#part-b-put-the-deployment-files-on-branch-main)). On the backend repo's web page,
-select branch `main`, open `deploy/argocd/environments/production/data-agent.yaml` and press the pencil.
+This is a change on branch `master` (the rule at the start of
+[Part B](#part-b-put-the-deployment-files-on-branch-master)). On the backend repo's web page,
+select branch `master`, open `deploy/argocd/environments/production/data-agent.yaml` and press the pencil.
 
 1. Copy the four tags from `deploy/argocd/environments/stage/data-agent.yaml` into the four `tag: ""` lines.
 2. Check that the last block still says `enabled: false` under `virtualService:`.
@@ -1181,7 +1447,7 @@ spec:
   project: dice
   source:
     repoURL: https://github.sec.samsung.net/YOUR-ORG/cosmo-data-agent-backend.git
-    targetRevision: main
+    targetRevision: master
     path: deploy/argocd/charts/data-agent
     helm:
       releaseName: data-agent
@@ -1195,21 +1461,21 @@ spec:
       - CreateNamespace=false
 ```
 
-**You should see:** a tile `data-agent-prod`, `Missing` and `OutOfSync`, and inside it eleven
-objects: five Deployments, five Services and one disk claim. No `VirtualService`, because
-forwarding is off.
+**You should see:** a tile `data-agent-prod`, `Missing` and `OutOfSync`, and inside it 24
+objects: nine Deployments, eleven Services (three of them doors) and four disk claims. No
+`VirtualService`, because forwarding is off.
 
 ### D4. Sync, with forwarding still off
 
 Press `SYNC`, then `SYNCHRONIZE`.
 
-**You should see:** `Synced` and `Healthy`, the disk claim green, five green pods, and in the
-two logs the same lines as in C3. The backend may restart two or three times at the beginning,
-as on stage.
+**You should see:** `Synced` and `Healthy`, the four disk claims green, nine green pods, and
+in the two logs the same lines as in C3. The backend and Milvus may restart two or three times
+at the beginning, as on stage.
 
 People still use the old server. The forwarding rule made by hand is untouched and still points
-there. The new pods have their own database, so they do not disturb the old backend in any
-way.
+there. The new pods have their own database and their own Milvus, so they do not disturb the
+old containers in any way.
 
 ### D5. Check the new pods and make yourself admin
 
@@ -1241,9 +1507,64 @@ psql -U postgres -d data_agent -c "INSERT INTO user_admins (user_id, added_by) V
 
 Make sure you are in namespace `dice` and not in `dice-stage`. Both have a pod with this name.
 
-### D6. The switch
+### D6. The doors in production
 
-1. On branch `main`, in `deploy/argocd/environments/production/data-agent.yaml`, change the one line under
+The same as C6, with the production numbers and the production Secret.
+
+```powershell
+Test-NetConnection NODE-IP -Port 30110
+Test-NetConnection NODE-IP -Port 30432
+Test-NetConnection NODE-IP -Port 30530
+```
+
+| What | Address | Notes |
+|---|---|---|
+| Attu | `http://NODE-IP:30110` | The form already contains `data-agent-milvus:19530`. Press "Connect". You see one empty database, `default` |
+| pgAdmin | Host `NODE-IP`, port `30432`, database `data_agent`, user `postgres` | The password is the entry `postgres-password` of the Secret `data-agent-prod-secrets` in namespace `dice`. Name the entry `data-agent production` |
+
+**You should see:** three times `True`, Attu connected to an empty Milvus, and in pgAdmin the
+table `user_admins` with your row from D5.
+
+Stage and production look the same in Attu and in pgAdmin. The port number tells them apart:
+it starts with 31 on stage and with 30 in production. Look at it before you change or delete
+anything.
+
+### D7. Copy the data into the production Milvus
+
+The same as C7. You copy the collections yourself, this time to the production Milvus:
+
+| | Production Milvus |
+|---|---|
+| Host | `NODE-IP`, the IP address of a node (Check 8) |
+| Port | `30530` |
+| Database | `cosmoData` |
+| User, password | None. Leave both empty |
+| Written as one address | `http://NODE-IP:30530` |
+
+The four things from C7 hold here too: the address exists only after the Sync of D4, the
+database `cosmoData` has to be created first, every collection needs its index and has to be
+loaded, and inside the cluster the address is host
+`data-agent-milvus.dice.svc.cluster.local`, port `19530`.
+
+Only the port tells stage and production apart: `31530` is stage, `30530` is production.
+
+**You should see** afterwards, in Attu of production (`http://NODE-IP:30110`): the database
+`cosmoData` with the same collections and the same entity counts as in Attu on the server
+(`http://10.240.35.180:25110`).
+
+Two things about time:
+
+- Vectors that are written into the server's Milvus after the copy are not in the cluster. Do
+  the copy close to the switch, or stop the programs that write for that time.
+- From the switch on, a program that writes vectors (the feature extractor, for example) has
+  to write to `NODE-IP:30530` instead of `10.240.35.180:19530`. What it still writes to the
+  server, the data agent does not see.
+
+### D8. The switch
+
+Do this only after D7. Attu of production has to show the copied collections.
+
+1. On branch `master`, in `deploy/argocd/environments/production/data-agent.yaml`, change the one line under
    `virtualService:` from `enabled: false` to `enabled: true`. Do it on the repo's web page
    with the pencil, as in D2. As the commit message write
    `data-agent: send /data-agent to the cluster`.
@@ -1260,7 +1581,7 @@ Make sure you are in namespace `dice` and not in `dice-stage`. Both have a pod w
 
 From this second, `https://dice.gtrai.sec.samsung.net/data-agent` is served by the cluster.
 
-### D7. Test production
+### D9. Test production
 
 | # | Do this | You should see |
 |---|---|---|
@@ -1270,13 +1591,14 @@ From this second, `https://dice.gtrai.sec.samsung.net/data-agent` is served by t
 | 4 | Ask a question, and one with an image. Reload | Answers, as on stage, and the chat is still there after the reload |
 | 5 | Open the admin page | Yourself as admin. Colleagues appear in the waiting list as they open the address. Approve them |
 | 6 | On the server: `sudo docker logs --since 5m data_agent_backend` | No new request lines after the switch. The old backend is idle |
+| 7 | Ask something that needs Milvus, for example a search with an image | A real answer. It comes from the production Milvus in the cluster |
 
 Row 6 is the proof that people are served by the cluster and not by the server any more.
 
 If "Waiting for approval" shows for yourself in row 2, the ID in D5 is not spelled the way the
 screen shows it. Repeat the D5 line with the spelling from the screen.
 
-### D8. Afterwards
+### D10. Afterwards
 
 - **Leave the four old containers and the Postgres on the server running for a few days.**
   Together they are the way back, and that Postgres holds the old chats.
@@ -1285,7 +1607,11 @@ screen shows it. Repeat the D5 line with the spelling from the screen.
 - When you are sure, stop the four old containers on the server (`sudo docker stop` with the
   four names from `sudo docker ps`) and delete the `ServiceEntry` `data-agent-server` in the
   Dashboard.
-- **Milvus on the server must keep running.** The Milvus MCP pod uses it.
+- **Leave Milvus on the server running for the same days**, with its Attu. The old containers
+  use it, so going back needs it. Nothing in the cluster uses it any more.
+- When you stop the old containers for good, the Milvus on the server (`milvus-standalone`,
+  `milvus-etcd`, `milvus-minio`, `attu`) can be stopped too. Stop it, do not delete it: its
+  folders are the only other copy of the vectors.
 - The Postgres on the server is no longer needed by anything in the cluster. Keep it for as
   long as the old chats matter.
 
@@ -1298,7 +1624,7 @@ rule at the server again.
 2. `+`, "Create from input": paste the **lower part** of `deploy/prod/routing.yaml` from the
    backend repo, the part below the `---` line that starts with `# Sends the /data-agent
    paths`. Press "Upload".
-3. On branch `main`, set `enabled: false` again under `virtualService:` in the production
+3. On branch `master`, set `enabled: false` again under `virtualService:` in the production
    values file. This keeps a later Sync from switching again by accident.
 
 After step 2 people are on the server again, with their old chats and their old approvals.
@@ -1311,18 +1637,18 @@ pressed `REFRESH`. Do not press `SYNC` in between.
 ## Later: a new version, a changed setting, going back
 
 Pushing code does not deploy anything. A new version reaches the cluster only through the
-steps below. Every change to a values file is made on branch `main` of the backend repo. The
+steps below. Every change to a values file is made on branch `master` of the backend repo. The
 rule and the easiest way (the pencil on the repo's web page) are at the start of
-[Part B](#part-b-put-the-deployment-files-on-branch-main).
+[Part B](#part-b-put-the-deployment-files-on-branch-master).
 
 ### A new version of one program
 
 1. Build and push that image (the matching step of Part A). You get a new tag.
-2. On branch `main`, put the tag into `deploy/argocd/environments/stage/data-agent.yaml`.
+2. On branch `master`, put the tag into `deploy/argocd/environments/stage/data-agent.yaml`.
 3. Argo CD, `data-agent-stage`: `REFRESH`, look at `DIFF` (only the image line should differ),
    `SYNC`.
 4. Test on stage.
-5. On branch `main`, put the same tag into `deploy/argocd/environments/production/data-agent.yaml`.
+5. On branch `master`, put the same tag into `deploy/argocd/environments/production/data-agent.yaml`.
 6. Argo CD, `data-agent-prod`: `REFRESH`, `DIFF`, `SYNC`.
 
 This is the same for all four programs. A new frontend image also gets its tag written into
@@ -1333,7 +1659,7 @@ a minute. A new frontend does not.
 
 ### A changed setting
 
-Change the line in the values file on branch `main`, then `REFRESH` and `SYNC`. The pod
+Change the line in the values file on branch `master`, then `REFRESH` and `SYNC`. The pod
 restarts with the new value.
 
 ### A changed key
@@ -1364,19 +1690,27 @@ this order and without a pause in between:
 Step 1 works without knowing the old password. That also makes it the way out if the password
 in the Secret and the one in the database ever disagree.
 
+### Closing or moving a door
+
+The three door numbers are in the values file, under `externalAccess`. On branch `master`,
+set a number to `0` to close that door, or to another number between 30000 and 32767 to move
+it. Then `REFRESH` and `SYNC`. Nothing inside the cluster notices: the programs use the
+internal names.
+
 ### Going back to the previous version
 
-Put the previous tag back into the values file on branch `main`, then `REFRESH` and `SYNC`.
+Put the previous tag back into the values file on branch `master`, then `REFRESH` and `SYNC`.
 The old image is still in the registry, which is why tags are never reused.
 
 ### Removing stage completely
 
-Argo CD, `data-agent-stage`, `DELETE`. Everything the Application created is removed, with one
-exception made on purpose: the disk claim `data-agent-postgres-data`, which holds the stage
-data. The Secret `data-agent-stage-secrets` stays too, because you made it by hand.
+Argo CD, `data-agent-stage`, `DELETE`. Everything the Application created is removed, with
+four exceptions made on purpose: the disk claim `data-agent-postgres-data` and the three whose
+names start with `data-agent-milvus`. They hold the stage data. The Secret
+`data-agent-stage-secrets` stays too, because you made it by hand.
 
 To remove those as well, delete them in the Kubernetes Dashboard, namespace `dice-stage`:
-"Persistent Volume Claims" and "Secrets". Deleting the claim deletes the stage data for good.
+"Persistent Volume Claims" and "Secrets". Deleting a claim deletes its data for good.
 
 If you create the Application again without deleting the claim, stage comes back with its old
 data, and the database still has its old password. A new Secret then needs that old password.
@@ -1390,15 +1724,16 @@ does not start. The tab `LOGS` says what the program itself complained about.
 
 | What you see | What it means | What to do |
 |---|---|---|
-| The tile shows an error with `backend.tag is required` (or `frontend.tag`, `mongodbMcp.tag`, `milvusMcp.tag`) | That `tag: ""` line in the values file is still empty | Fill it in on branch `main` (B1 or D2), then `REFRESH` |
+| The tile shows an error with `backend.tag is required` (or `frontend.tag`, `mongodbMcp.tag`, `milvusMcp.tag`) | That `tag: ""` line in the values file is still empty | Fill it in on branch `master` (B1 or D2), then `REFRESH` |
 | The tile shows an error about a line and column of a template | A mistake in one of my templates that my own check did not catch | Send me the full message. Nothing was changed in the cluster |
 | Creating the Application answers that the repository is "not permitted in project" | Project `dice` does not accept the backend repo yet, or the address is spelled differently there | B4. The address has to be written exactly as in the `repoURL` line |
 | Creating the Application answers that the destination is "not permitted in project" | Project `dice` allows less than I concluded from the defect agent | Send me the message |
 | The tile shows an error with `authentication required`, `repository not found` or `not accessible` | Argo CD cannot read the backend repo | B3. If it worked before, the access token has run out: connect the repo again with a new token |
-| The tile shows an error that the path `deploy/argocd/charts/data-agent` or the values file does not exist | The folder is not on branch `main`, or the sub-folders were not kept when copying | Look at the repo's web page with branch `main` selected and compare with the folder picture in B2 |
-| You changed a tag, but after `REFRESH` Argo CD still says `Synced` and `DIFF` is empty | The change is on another branch than `main` | Look at the file on the repo's web page with branch `main` selected. Make the change there |
-| A merge into `main` complains about a file under `deploy/argocd/` | The file was also changed on the working branch | Keep the version of `main`. Change these files on `main` only |
+| The tile shows an error that the path `deploy/argocd/charts/data-agent` or the values file does not exist | The folder is not on branch `master`, or the sub-folders were not kept when copying | Look at the repo's web page with branch `master` selected and compare with the folder picture in B2 |
+| You changed a tag, but after `REFRESH` Argo CD still says `Synced` and `DIFF` is empty | The change is on another branch than `master` | Look at the file on the repo's web page with branch `master` selected. Make the change there |
+| A merge into `master` complains about a file under `deploy/argocd/` | The file was also changed on the working branch | Keep the version of `master`. Change these files on `master` only |
 | Pod: `ImagePullBackOff` or `ErrImagePull` | The cluster cannot download the image | Compare the tag in the values file with A6, letter by letter. If it is right, the push did not happen, or `regcred` is missing in that namespace |
+| The same, but on the pod under `data-agent-postgres` | That image is not one of yours. The company registry did not hand out `postgres:17-alpine` | Send me the line from `EVENTS`. Nothing is lost, the database was never created |
 | Pod: `CreateContainerConfigError` | The Secret is missing, has another name, or lacks a key. `EVENTS` names it | Create or correct the Secret (C1, D1). The pod starts by itself within a minute |
 | Backend pod: `CrashLoopBackOff`, log ends with `ValidationError` and `Field required` | A setting is missing. The log names it, for example `object_storage` | Add the missing line to `backend.env` in the values file |
 | Backend pod restarts two or three times right after the first Sync, then turns green | It started before Postgres was up | Nothing. This is normal |
@@ -1407,7 +1742,7 @@ does not start. The tab `LOGS` says what the program itself complained about.
 | The disk claim `data-agent-postgres-data` stays yellow, and the Postgres pod stays `Pending` | The cluster has no kind of disk called `nfs-csi`, or it cannot hand one out | Check 7, step 1. `EVENTS` on the claim names the reason. The name is one line, `postgres.persistence.storageClass`, which you can set in the values file |
 | Postgres pod: `CrashLoopBackOff`. Log mentions `chown`, `Permission denied` or `Operation not permitted` | The disk does not let Postgres set up its folder | Send me the log lines. Nothing is lost, the database was never created |
 | Postgres pod log: `superuser password is not specified` | The `postgres-password` line of the Secret is empty | Correct the Secret (C1, D1). The pod starts by itself |
-| After restarting the Postgres pod, the chats are gone (C6, row 10) | The data is not on the disk | Stop here and do not go on to production. Tell me what Argo CD shows for the disk claim |
+| After restarting the Postgres pod, the chats are gone (C8, row 10) | The data is not on the disk | Stop here and do not go on to production. Tell me what Argo CD shows for the disk claim |
 | Pod: `Pending`, `EVENTS` mentions `Insufficient` or `quota` | The namespace does not have that much free | Lower `resources.requests` for that program in the values file |
 | Pod restarts now and then, last state `OOMKilled` | It used more memory than its limit | Raise `resources.limits.memory` for that program in the values file |
 | Frontend pod never becomes ready, `EVENTS`: the check got 404 | The image was built for another base path | Build the frontend again without `--build-arg` (A5) |
@@ -1422,6 +1757,17 @@ does not start. The tab `LOGS` says what the program itself complained about.
 | A question always fails after the same time, for example 5 minutes | Something on the way cuts long requests | Note the time and tell me |
 | The access log shows `127.0.0.6` or a `10.` address for every visit | The setting `FORWARDED_ALLOW_IPS` does not fit this cluster | Tell me what it shows. Everything else is unaffected |
 | `git clone` in Part A: `detected dubious ownership` | The code folder belongs to another Linux user | Run the one `git config` line that the message itself prints, then repeat |
+| Sync fails: `provided port is already allocated` | Another program in the cluster already uses that door number | Choose another number between 30000 and 32767 for that door, in the values file under `externalAccess`, on branch `master`. `REFRESH`, `SYNC`. Use the new number wherever this guide names the old one |
+| Sync fails: a door number `is not in the valid range` | This cluster allows other door numbers than usual | The message names the allowed range. Choose three numbers inside it |
+| Door: `Test-NetConnection` says `False`, although the pod is green | The network between your PC and the cluster's machines does not let that number through, or the IP is not a node's | Try the IP of another node. If every node answers `False`, tell me. Attu and pgAdmin then need another way in. Nothing else is affected |
+| Door: `True`, but Attu does not load, or pgAdmin waits and gives up | Something between the door and the pod refuses the visit | Tell me what the browser or pgAdmin says, and whether that pod shows `1/1` or `2/2` |
+| pgAdmin: `password authentication failed for user "postgres"` | Not the password this database was started with | Copy `postgres-password` again from the Secret of the same environment. Stage and production have different passwords |
+| The pod under `data-agent-milvus-etcd`: `ImagePullBackOff` | Its image comes from `quay-docker-remote.bart.sec.samsung.net`. This cluster has not downloaded from that address before | Copy the image into your own registry. On the server: `sudo docker tag quay-docker-remote.bart.sec.samsung.net/coreos/etcd:v3.5.5 dice-docker-local.bart.sec.samsung.net/coreos-etcd:v3.5.5`, then `sudo docker push dice-docker-local.bart.sec.samsung.net/coreos-etcd:v3.5.5`. In the values file, add under `milvus:` the line `etcd:` and below it `image: dice-docker-local.bart.sec.samsung.net/coreos-etcd`. The same way out works for the Milvus, MinIO and Attu images |
+| Milvus pod still restarts after ten minutes | It cannot reach etcd or MinIO, or it has too little memory | Look at the pods `data-agent-milvus-etcd` and `data-agent-milvus-minio` first. If both are green, send me the last lines of the Milvus log. If the pod's last state is `OOMKilled`, raise `milvus.resources.limits.memory` in the values file |
+| etcd or MinIO pod: `CrashLoopBackOff`, the log mentions `permission` or the data folder | The disk does not let the program set up its folder | Send me the log lines. Nothing is lost, nothing was stored yet |
+| Attu opens, but "Connect" fails | Milvus is not running yet, or the address in the form was changed | The form has to say `data-agent-milvus:19530`. Then look at the Milvus pod |
+| A question that needs Milvus fails. Milvus MCP log: `database not found` | The Milvus of this environment has no database `cosmoData`: it is still empty, or the collections were copied into `default` | The copy step (C7, D7). The collections belong into `cosmoData` |
+| A question that needs Milvus fails. Milvus MCP log: `collection not loaded` | The collection was copied, but not loaded | In Attu of that environment, load the collection. If it has no index yet, create the index first |
 
 ---
 
@@ -1432,24 +1778,27 @@ points are conclusions from your files, not observations.
 
 1. **Real Helm has not read the chart.** This PC has no Helm, and running a downloaded copy was
    not permitted. I rendered the templates with a small script of my own that understands the
-   constructs this chart uses. All twelve objects came out as valid YAML with the expected
-   content, for stage and for production. Argo CD uses real Helm in C2, before anything is
+   constructs this chart uses. All objects came out as valid YAML with the expected content:
+   25 for stage and 24 for production. Argo CD uses real Helm in C2, before anything is
    created.
-2. **Your right to push to the registry** (Check 1), **to change branch `main` of the backend
-   repo, and to change Argo CD's settings** (Check 2). I also have not seen how branches are
-   used in the company's backend repo. I assumed that a branch `main` exists there.
+2. **Your right to push to the registry** (Check 1). Your own account was refused on
+   2026-11-29, so the pushes in Part A wait for the build account. The branch and Argo CD's
+   settings you have checked since (Check 2): the company's backend repo has no `main`, its
+   branch is `master`, and you can change both.
 3. **Project `dice`.** That it allows the two namespaces I conclude from `defect-stage` and
    `defect-prod`. Its list of accepted repos I have not seen. I also do not know whether the
    project itself is kept in Git somewhere. If it is, the line added by hand in B4 can
    disappear again. B4 says how to notice.
-4. **That pods may connect to the outside addresses:** Milvus, MongoDB, the feature extractor,
+4. **That pods may connect to the outside addresses:** MongoDB, the feature extractor,
    the model service and the object storage. I conclude it from the defect agent, whose backend
    reaches the model service directly, and from the DICE chart, which has no special objects
    for its outside connections.
-5. **That Postgres runs on this cluster's disks the way I set it up.** I took the image and the
-   kind of disk from the defect agent's Temporal database, and the two protection markings on
-   the disk claim from DICE's database. Of the first I have seen the settings only, not the
-   templates. Row 10 of the stage test (C6) is the proof.
+5. **That Postgres runs on this cluster's disks the way I set it up.** I took the kind of disk
+   from the defect agent's Temporal database, which runs `postgres:16-alpine` on it, and the
+   two protection markings on the disk claim from DICE's database. Of the first I have seen
+   the settings only, not the templates. The data agent's image is one version newer
+   (`17-alpine`, to match the server), and nothing in your files shows that this cluster has
+   downloaded that one before. Row 10 of the stage test (C8) is the proof.
 6. **The "Exec into pod" button of your Dashboard** (Check 7), which C5 and D5 need.
 7. **How login works on stage DICE.** The simulator is in the login service's code. Whether it
    is switched on for stage, and who is on its list, is a setting I have not seen (Check 4).
@@ -1463,12 +1812,38 @@ points are conclusions from your files, not observations.
 11. **The memory, CPU and disk numbers.** Starting values, chosen by comparing with the defect
     agent and DICE. The Dashboard shows the real use per pod after a few days. The disk is
     10 GB.
-12. **Whether production should use other MongoDB or Milvus addresses than today.** I assumed
-    not, because today's containers already serve the production address with these.
+12. **Whether production should use another MongoDB address than today.** I assumed not,
+    because today's containers already serve the production address with this one.
+13. **That a door is reachable from your PC.** Nothing in your files uses a `NodePort` in this
+    cluster. Whether the network lets the numbers 30000 to 32767 through from your PC to the
+    nodes, I do not know. Check 8 (step 3) and C6 show it.
+14. **That Milvus runs in this cluster the way I set it up.** I took the four images, their
+    versions and their settings from your `docker ps` and from Milvus's own docker-compose
+    file for that version. I could not start Milvus on this PC. Stage is its first real
+    start. Milvus is usually installed on Kubernetes with Milvus's own chart. I did not use
+    it, because it fetches its parts from places this cluster may not reach.
+15. **That etcd, MinIO and Milvus are content with `nfs-csi` disks.** The defect agent runs
+    Postgres, Kafka and RabbitMQ on that kind of disk. For these three programs your files
+    have no example. Row 11 of the stage test (C8) is the proof.
+16. **That the cluster can download the etcd image.** The other new images come from
+    `docker-remote.bart.sec.samsung.net`, which the cluster already uses. etcd comes from
+    `quay-docker-remote.bart.sec.samsung.net`, which it has not used. The way out is a row in
+    [If something goes wrong](#if-something-goes-wrong).
+17. **That the data pods work without the sidecar in this mesh.** By Istio's default, a
+    program with a sidecar still reaches a pod without one. A mesh can be set up to refuse
+    that. Then the backend cannot reach Postgres, which C3 shows at once. In that case set
+    `dataPodsIstioSidecar: true` in the values file, and tell me, because the doors may then
+    need something else.
+18. **How much memory and disk your Milvus needs.** The numbers in the chart are starting
+    values. Check 8 gives the real ones.
+19. **The copy of the Milvus data.** You do it yourself (C7, D7). I have not seen how, so I
+    cannot say whether indexes and the loaded state come across with it.
 
 What I did check on this PC:
 
-- The chart, with my own script, for stage and for production.
+- The chart, with my own script, for stage and for production. Again on 2026-11-29, with
+  Milvus and the doors: every Service finds exactly one pod, every pod's disk claim exists,
+  no door number is used twice, and switching Milvus or the doors off leaves a valid chart.
 - The settings loading of all three Python programs from a one-line file plus environment
   variables.
 - The backend's new password setting. The test suite passes (187 tests; one other test fails
@@ -1511,11 +1886,25 @@ What I did check on this PC:
    pod is replaced. The same lines also go to the pod's log, which is what Argo CD and the
    Dashboard show, and the backend's `/logs` download gives the files of the current pod only.
    If the files have to survive, the pods need a volume.
-8. **The old containers and open ports on `10.240.35.180`.** After D8 only Milvus needs to be
-   reachable there.
+8. **The old containers and open ports on `10.240.35.180`.** After D10 nothing in the cluster
+   needs that server any more.
 9. **The production signing secret is still the short guessable phrase.** See
    `docs/data-agent-auth-implementation-2026-11-21.md`, Part 6, item 1. The data agent in the
    cluster trusts it exactly as the one on the server did.
+10. **Milvus has no backup either.** The same holds as for Postgres in item 1: three disks, no
+    copy. As long as the Milvus on the server is kept, its folders are a second copy of the
+    state at the time of D7.
+11. **The doors are open to the company network.** Attu and Milvus ask for no password, so
+    everyone who knows `NODE-IP:30110` or `NODE-IP:30530` can read and delete the production
+    vectors. It is the same on the server today. Two ways to tighten it later: close the
+    Milvus door when no program outside the cluster writes any more (one line, see "Closing or
+    moving a door"), or give Milvus a user and a password, which also means new settings for
+    the Milvus MCP server and for Attu.
+12. **Programs that write vectors.** After the switch they have to write to the production
+    door, `NODE-IP:30530`. That address depends on one node. If that node is ever replaced,
+    the IP of another node works the same way.
+13. **The copy of the Milvus data is yours.** This guide gives the address to copy to and
+    what has to be there afterwards, not the way to copy.
 
 ---
 
@@ -1574,9 +1963,11 @@ secret:
 # The data agent's own Postgres. One per environment.
 postgres:
   image: docker-remote.bart.sec.samsung.net/postgres
-  # The defect agent runs this same image on the same kind of disk in this
-  # cluster.
-  tag: "16-alpine"
+  # Version 17, like the Postgres on 10.240.35.180 that the backend runs on
+  # today. The defect agent runs 16-alpine on the same kind of disk in this
+  # cluster. Choose the version before the first start: another major
+  # version cannot open an existing database without moving its data.
+  tag: "17-alpine"
   port: 5432
   # Name of the database, and of the user the backend connects as. Both are
   # created, with the password from the Secret, when Postgres starts on an
@@ -1597,6 +1988,108 @@ postgres:
     size: 10Gi
     accessModes:
       - ReadWriteOnce
+
+# The data agent's own Milvus, with the etcd and the MinIO it needs, and the
+# Attu web page. One set per environment. These are the same four images, in
+# the same versions, that run on the server 10.240.35.180 today (docker ps
+# there: milvus-standalone, milvus-etcd, milvus-minio, attu).
+#
+# A new Milvus is empty. Its data is copied in afterwards.
+#
+# enabled: false leaves all four out. The Milvus MCP server then needs the
+# address of a Milvus elsewhere: MILVUS_HOST and MILVUS_PORT in milvusMcp.env.
+milvus:
+  enabled: true
+  image: docker-remote.bart.sec.samsung.net/milvusdb/milvus
+  tag: "v2.4.5"
+  port: 19530
+  # Milvus answers GET /healthz here.
+  healthPort: 9091
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      cpu: "4"
+      memory: 8Gi
+  # /var/lib/milvus: Milvus's own working files. Argo CD never deletes the
+  # three disks of this block.
+  persistence:
+    storageClass: nfs-csi
+    size: 20Gi
+    accessModes:
+      - ReadWriteOnce
+
+  # etcd keeps the list of collections, fields and indexes.
+  etcd:
+    image: quay-docker-remote.bart.sec.samsung.net/coreos/etcd
+    tag: "v3.5.5"
+    port: 2379
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+    persistence:
+      storageClass: nfs-csi
+      size: 5Gi
+      accessModes:
+        - ReadWriteOnce
+
+  # MinIO keeps the vectors and the index files. This is the big disk.
+  # Milvus and MinIO use the user and password that are built into both
+  # images, as on the server. MinIO has no door to outside the cluster.
+  minio:
+    image: docker-remote.bart.sec.samsung.net/minio/minio
+    tag: "RELEASE.2023-03-20T20-16-18Z"
+    port: 9000
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 2Gi
+    persistence:
+      storageClass: nfs-csi
+      size: 50Gi
+      accessModes:
+        - ReadWriteOnce
+
+  # Attu: the web page for looking into Milvus. It keeps no data.
+  attu:
+    image: docker-remote.bart.sec.samsung.net/zilliz/attu
+    tag: "v2.6.1"
+    port: 3000
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+
+# Doors from outside the cluster, for example from your PC. A door is one
+# port number that is opened on every machine of the cluster, so the address
+# is <IP of any cluster machine>:<port>. Allowed numbers: 30000 to 32767, and
+# a number can be used only once in the whole cluster. 0 means no door.
+#
+#   postgres: for pgAdmin. Asks for the database password.
+#   attu:     the Attu page in a browser. No password, as on the server.
+#   milvus:   Milvus itself, for copying data in and for programs outside
+#             the cluster that write vectors. No password, as on the server.
+externalAccess:
+  postgresNodePort: 0
+  attuNodePort: 0
+  milvusNodePort: 0
+
+# The pods that hold or show data (Postgres, Milvus, etcd, MinIO, Attu) run
+# without the Istio sidecar. A door from outside then reaches the program
+# directly, whatever the mesh demands between pods. true puts the sidecar
+# back on these five.
+dataPodsIstioSidecar: false
 
 backend:
   image: dice-docker-local.bart.sec.samsung.net/cosmo-data-agent-backend
@@ -1694,9 +2187,11 @@ milvusMcp:
       memory: 4Gi
   # Plain settings (names from the MCP server's common/config.py).
   # SERVER_PORT and the two object storage keys are set by the chart.
+  #
+  # MILVUS_HOST and MILVUS_PORT are not written here: with milvus.enabled
+  # the chart points this server at the Milvus of the same release. Only
+  # with milvus.enabled: false do both lines belong here.
   env:
-    MILVUS_HOST: ""
-    MILVUS_PORT: "19530"
     MILVUS_DB_NAME: ""
     FEATURE_EXTRACTOR_HOST: ""
     FEATURE_EXTRACTOR_PORT: ""
@@ -2049,7 +2544,11 @@ Part of the folder `deploy/argocd/` of the backend repo (B2).
 
 ```yaml
 {{- $name := .Values.namePrefix -}}
+{{- $ns := .Release.Namespace -}}
 {{- $secret := .Values.secret -}}
+{{- if and .Values.milvus.enabled (or .Values.milvusMcp.env.MILVUS_HOST .Values.milvusMcp.env.MILVUS_PORT) }}
+{{- fail "milvus.enabled is true, so the chart sets MILVUS_HOST and MILVUS_PORT itself. Remove both lines from milvusMcp.env." }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -2085,6 +2584,13 @@ spec:
           env:
             - name: SERVER_PORT
               value: {{ .Values.milvusMcp.port | quote }}
+            {{- if .Values.milvus.enabled }}
+            # The Milvus of this same release.
+            - name: MILVUS_HOST
+              value: {{ $name }}-milvus.{{ $ns }}.svc.cluster.local
+            - name: MILVUS_PORT
+              value: {{ .Values.milvus.port | quote }}
+            {{- end }}
             {{- range $k, $v := .Values.milvusMcp.env }}
             {{- if not (empty $v) }}
             - name: {{ $k }}
@@ -2189,6 +2695,15 @@ spec:
       labels:
         app.kubernetes.io/name: data-agent
         app.kubernetes.io/component: postgres
+        {{- if not .Values.dataPodsIstioSidecar }}
+        sidecar.istio.io/inject: "false"
+        {{- end }}
+      {{- if not .Values.dataPodsIstioSidecar }}
+      # No Istio sidecar, so that the door for pgAdmin (external-access.yaml)
+      # reaches Postgres directly.
+      annotations:
+        sidecar.istio.io/inject: "false"
+      {{- end }}
     spec:
       enableServiceLinks: false
       imagePullSecrets:
@@ -2263,6 +2778,523 @@ spec:
     - name: tcp-postgres
       port: {{ $pg.port }}
       targetPort: postgres
+```
+
+### `deploy/argocd/charts/data-agent/templates/milvus.yaml`
+
+Part of the folder `deploy/argocd/` of the backend repo (B2). Added 2026-11-29: Milvus, etcd, MinIO and Attu.
+
+```yaml
+{{- if .Values.milvus.enabled }}
+{{- $name := .Values.namePrefix -}}
+{{- $m := .Values.milvus -}}
+# The data agent's own Milvus. One per environment.
+#
+# Four programs, the same four that "docker ps" shows on 10.240.35.180:
+#   etcd    the list of collections, fields and indexes
+#   MinIO   the vectors and the index files
+#   Milvus  the database itself (asks etcd and MinIO)
+#   Attu    the web page for looking into Milvus
+#
+# Each of the first three keeps its data on a disk of its own.
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-milvus-etcd-data
+  annotations:
+    # The three Milvus disks hold the data, so Argo CD never removes them,
+    # also not when the Application is deleted.
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-etcd
+spec:
+  accessModes:
+    {{- toYaml $m.etcd.persistence.accessModes | nindent 4 }}
+  storageClassName: {{ $m.etcd.persistence.storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ $m.etcd.persistence.size | quote }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-milvus-minio-data
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-minio
+spec:
+  accessModes:
+    {{- toYaml $m.minio.persistence.accessModes | nindent 4 }}
+  storageClassName: {{ $m.minio.persistence.storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ $m.minio.persistence.size | quote }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-milvus-data
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus
+spec:
+  accessModes:
+    {{- toYaml $m.persistence.accessModes | nindent 4 }}
+  storageClassName: {{ $m.persistence.storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ $m.persistence.size | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-milvus-etcd
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-etcd
+spec:
+  # Exactly one. Two etcd processes must never open the same data folder.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: data-agent
+      app.kubernetes.io/component: milvus-etcd
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: data-agent
+        app.kubernetes.io/component: milvus-etcd
+        {{- if not .Values.dataPodsIstioSidecar }}
+        sidecar.istio.io/inject: "false"
+        {{- end }}
+      {{- if not .Values.dataPodsIstioSidecar }}
+      annotations:
+        sidecar.istio.io/inject: "false"
+      {{- end }}
+    spec:
+      # No automatic <SERVICE>_PORT variables. etcd reads every variable
+      # that starts with ETCD_ as a setting, so none may arrive by accident.
+      enableServiceLinks: false
+      imagePullSecrets:
+        {{- range .Values.imagePullSecrets }}
+        - name: {{ . }}
+        {{- end }}
+      containers:
+        - name: etcd
+          image: "{{ $m.etcd.image }}:{{ $m.etcd.tag }}"
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          # The same settings as in Milvus's own docker-compose file. The
+          # data goes into a sub-folder of the disk, which etcd creates
+          # with the access rights it wants.
+          command:
+            - etcd
+            - --advertise-client-urls=http://{{ $name }}-milvus-etcd:{{ $m.etcd.port }}
+            - --listen-client-urls=http://0.0.0.0:{{ $m.etcd.port }}
+            - --data-dir=/etcd/data
+          env:
+            - name: ETCD_AUTO_COMPACTION_MODE
+              value: revision
+            - name: ETCD_AUTO_COMPACTION_RETENTION
+              value: "1000"
+            - name: ETCD_QUOTA_BACKEND_BYTES
+              value: "4294967296"
+            - name: ETCD_SNAPSHOT_COUNT
+              value: "50000"
+          ports:
+            - name: client
+              containerPort: {{ $m.etcd.port }}
+          volumeMounts:
+            - name: data
+              mountPath: /etcd
+          resources:
+            {{- toYaml $m.etcd.resources | nindent 12 }}
+          startupProbe:
+            tcpSocket:
+              port: client
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["etcdctl", "--endpoints=http://127.0.0.1:{{ $m.etcd.port }}", "endpoint", "health"]
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: client
+            periodSeconds: 30
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $name }}-milvus-etcd-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-milvus-etcd
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-etcd
+spec:
+  selector:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-etcd
+  ports:
+    - name: tcp-etcd
+      port: {{ $m.etcd.port }}
+      targetPort: client
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-milvus-minio
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-minio
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: data-agent
+      app.kubernetes.io/component: milvus-minio
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: data-agent
+        app.kubernetes.io/component: milvus-minio
+        {{- if not .Values.dataPodsIstioSidecar }}
+        sidecar.istio.io/inject: "false"
+        {{- end }}
+      {{- if not .Values.dataPodsIstioSidecar }}
+      annotations:
+        sidecar.istio.io/inject: "false"
+      {{- end }}
+    spec:
+      # No automatic <SERVICE>_PORT variables. MinIO reads variables that
+      # start with MINIO_ as settings.
+      enableServiceLinks: false
+      imagePullSecrets:
+        {{- range .Values.imagePullSecrets }}
+        - name: {{ . }}
+        {{- end }}
+      containers:
+        - name: minio
+          image: "{{ $m.minio.image }}:{{ $m.minio.tag }}"
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          # No user and password are set: MinIO then uses the pair that is
+          # built into the image, and Milvus uses the same pair by default.
+          args:
+            - minio
+            - server
+            - /minio_data
+            - --address
+            - ":{{ $m.minio.port }}"
+            - --console-address
+            - ":9001"
+          ports:
+            - name: api
+              containerPort: {{ $m.minio.port }}
+          volumeMounts:
+            - name: data
+              mountPath: /minio_data
+          resources:
+            {{- toYaml $m.minio.resources | nindent 12 }}
+          startupProbe:
+            httpGet:
+              path: /minio/health/live
+              port: api
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /minio/health/live
+              port: api
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /minio/health/live
+              port: api
+            periodSeconds: 30
+            timeoutSeconds: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $name }}-milvus-minio-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-milvus-minio
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-minio
+spec:
+  selector:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-minio
+  ports:
+    - name: tcp-minio
+      port: {{ $m.minio.port }}
+      targetPort: api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-milvus
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus
+spec:
+  # Exactly one: this is Milvus "standalone", one process on its own data.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: data-agent
+      app.kubernetes.io/component: milvus
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: data-agent
+        app.kubernetes.io/component: milvus
+        {{- if not .Values.dataPodsIstioSidecar }}
+        sidecar.istio.io/inject: "false"
+        {{- end }}
+      {{- if not .Values.dataPodsIstioSidecar }}
+      annotations:
+        sidecar.istio.io/inject: "false"
+      {{- end }}
+    spec:
+      # No automatic <SERVICE>_PORT variables. Milvus reads variables as
+      # settings too.
+      enableServiceLinks: false
+      # Time to finish writing before the pod is stopped.
+      terminationGracePeriodSeconds: 60
+      imagePullSecrets:
+        {{- range .Values.imagePullSecrets }}
+        - name: {{ . }}
+        {{- end }}
+      containers:
+        - name: milvus
+          image: "{{ $m.image }}:{{ $m.tag }}"
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          args: ["milvus", "run", "standalone"]
+          env:
+            # The etcd and the MinIO of this same release.
+            - name: ETCD_ENDPOINTS
+              value: {{ $name }}-milvus-etcd:{{ $m.etcd.port }}
+            - name: MINIO_ADDRESS
+              value: {{ $name }}-milvus-minio:{{ $m.minio.port }}
+          ports:
+            - name: milvus
+              containerPort: {{ $m.port }}
+            - name: health
+              containerPort: {{ $m.healthPort }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/milvus
+          resources:
+            {{- toYaml $m.resources | nindent 12 }}
+          # /healthz is Milvus's own answer to "are you working". If etcd or
+          # MinIO is not up yet, Milvus stops and is started again until
+          # they are. A few restarts right after a first sync are normal.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $name }}-milvus-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-milvus
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus
+spec:
+  selector:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus
+  ports:
+    - name: tcp-milvus
+      port: {{ $m.port }}
+      targetPort: milvus
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-attu
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: attu
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: data-agent
+      app.kubernetes.io/component: attu
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: data-agent
+        app.kubernetes.io/component: attu
+        {{- if not .Values.dataPodsIstioSidecar }}
+        sidecar.istio.io/inject: "false"
+        {{- end }}
+      {{- if not .Values.dataPodsIstioSidecar }}
+      annotations:
+        sidecar.istio.io/inject: "false"
+      {{- end }}
+    spec:
+      enableServiceLinks: false
+      imagePullSecrets:
+        {{- range .Values.imagePullSecrets }}
+        - name: {{ . }}
+        {{- end }}
+      containers:
+        - name: attu
+          image: "{{ $m.attu.image }}:{{ $m.attu.tag }}"
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          env:
+            # The address Attu offers in its "connect" form: the Milvus of
+            # this same release.
+            - name: MILVUS_URL
+              value: {{ $name }}-milvus:{{ $m.port }}
+            - name: SERVER_PORT
+              value: {{ $m.attu.port | quote }}
+          ports:
+            - name: http
+              containerPort: {{ $m.attu.port }}
+          resources:
+            {{- toYaml $m.attu.resources | nindent 12 }}
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+{{- end }}
+```
+
+### `deploy/argocd/charts/data-agent/templates/external-access.yaml`
+
+Part of the folder `deploy/argocd/` of the backend repo (B2). Added 2026-11-29: the doors from outside the cluster.
+
+```yaml
+{{- $name := .Values.namePrefix -}}
+{{- $ext := .Values.externalAccess -}}
+# Doors from outside the cluster (for example your PC).
+#
+# A Service of type NodePort opens one port number on every machine of the
+# cluster and passes what arrives there on to one program. The address from
+# outside is therefore:   <IP of any cluster machine>:<port number>
+#
+# A door exists only if its number is set in the values file. Everything
+# inside the cluster keeps using the internal names and is not affected.
+{{- if $ext.postgresNodePort }}
+---
+# For pgAdmin. Postgres asks for the password from the Secret.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-postgres-external
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: postgres
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: postgres
+  ports:
+    - name: tcp-postgres
+      port: {{ .Values.postgres.port }}
+      targetPort: postgres
+      nodePort: {{ $ext.postgresNodePort | int }}
+{{- end }}
+{{- if and .Values.milvus.enabled $ext.attuNodePort }}
+---
+# The Attu page, for a browser. Attu has no login of its own.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-attu-external
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: attu
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: attu
+  ports:
+    - name: http-attu
+      port: {{ .Values.milvus.attu.port }}
+      targetPort: http
+      nodePort: {{ $ext.attuNodePort | int }}
+{{- end }}
+{{- if and .Values.milvus.enabled $ext.milvusNodePort }}
+---
+# Milvus itself, for copying data in and for programs outside the cluster
+# that write vectors. Milvus asks for no password, as on the server.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-milvus-external
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus
+  ports:
+    - name: tcp-milvus
+      port: {{ .Values.milvus.port }}
+      targetPort: milvus
+      nodePort: {{ $ext.milvusNodePort | int }}
+{{- end }}
 ```
 
 ### `deploy/argocd/charts/data-agent/templates/virtualservice.yaml`
@@ -2340,8 +3372,22 @@ Part of the folder `deploy/argocd/` of the backend repo (B2). Fill in the four t
 # The database is not set here. Stage gets its own Postgres from the chart
 # (pod data-agent-postgres in dice-stage), and the chart points the backend
 # at it.
+#
+# Milvus is not set here either. Stage gets its own Milvus, with etcd, MinIO
+# and Attu, from the chart (pod data-agent-milvus in dice-stage), and the
+# chart points the Milvus MCP server at it. It starts empty.
 
 namePrefix: data-agent
+
+# Doors from your PC into stage: <IP of any cluster machine>:<number>.
+# A number can be used only once in the whole cluster. 0 closes a door.
+externalAccess:
+  # pgAdmin. Asks for the stage database password.
+  postgresNodePort: 31432
+  # Attu in a browser: http://<IP>:31110
+  attuNodePort: 31110
+  # Milvus itself, for copying the data in.
+  milvusNodePort: 31530
 
 secret:
   # Must exist in dice-stage before the first sync (NOT in git).
@@ -2373,8 +3419,8 @@ mongodbMcp:
 milvusMcp:
   tag: ""
   env:
-    MILVUS_HOST: "10.240.35.180"
-    MILVUS_PORT: "19530"
+    # No MILVUS_HOST and MILVUS_PORT: the chart sets them to the Milvus of
+    # stage. The database below is created when the data is copied in.
     MILVUS_DB_NAME: "cosmoData"
     FEATURE_EXTRACTOR_HOST: "10.240.28.235"
     FEATURE_EXTRACTOR_PORT: "24502"
@@ -2393,7 +3439,7 @@ virtualService:
 
 ### `deploy/argocd/environments/production/data-agent.yaml`
 
-Part of the folder `deploy/argocd/` of the backend repo (B2). Tags in D2, the switch in D6.
+Part of the folder `deploy/argocd/` of the backend repo (B2). Tags in D2, the switch in D8.
 
 ```yaml
 # Production values for the data-agent chart.
@@ -2406,8 +3452,24 @@ Part of the folder `deploy/argocd/` of the backend repo (B2). Tags in D2, the sw
 # The database is not set here. Production gets its own Postgres from the
 # chart (pod data-agent-postgres in dice), and the chart points the backend
 # at it. It starts empty. The Postgres on 10.240.35.180 is not used.
+#
+# Milvus is not set here either. Production gets its own Milvus, with etcd,
+# MinIO and Attu, from the chart (pod data-agent-milvus in dice), and the
+# chart points the Milvus MCP server at it. It starts empty. The Milvus on
+# 10.240.35.180 is only the place the data is copied from.
 
 namePrefix: data-agent
+
+# Doors from your PC into production: <IP of any cluster machine>:<number>.
+# A number can be used only once in the whole cluster. 0 closes a door.
+externalAccess:
+  # pgAdmin. Asks for the production database password.
+  postgresNodePort: 30432
+  # Attu in a browser: http://<IP>:30110
+  attuNodePort: 30110
+  # Milvus itself, for copying the data in and for programs that write
+  # vectors from outside the cluster.
+  milvusNodePort: 30530
 
 secret:
   # Must exist in dice before the first sync (NOT in git).
@@ -2440,8 +3502,8 @@ mongodbMcp:
 milvusMcp:
   tag: ""
   env:
-    MILVUS_HOST: "10.240.35.180"
-    MILVUS_PORT: "19530"
+    # No MILVUS_HOST and MILVUS_PORT: the chart sets them to the Milvus of
+    # production. The database below is created when the data is copied in.
     MILVUS_DB_NAME: "cosmoData"
     FEATURE_EXTRACTOR_HOST: "10.240.28.235"
     FEATURE_EXTRACTOR_PORT: "24502"
@@ -2484,7 +3546,7 @@ spec:
     # The backend repo on the company GitHub. Replace YOUR-ORG with the owner.
     repoURL: https://github.sec.samsung.net/YOUR-ORG/cosmo-data-agent-backend.git
     # The one branch Argo CD reads. Deployment files count only on this branch.
-    targetRevision: main
+    targetRevision: master
     path: deploy/argocd/charts/data-agent
     helm:
       releaseName: data-agent
@@ -2521,7 +3583,7 @@ spec:
     # The backend repo on the company GitHub. Replace YOUR-ORG with the owner.
     repoURL: https://github.sec.samsung.net/YOUR-ORG/cosmo-data-agent-backend.git
     # The one branch Argo CD reads. Deployment files count only on this branch.
-    targetRevision: main
+    targetRevision: master
     path: deploy/argocd/charts/data-agent
     helm:
       releaseName: data-agent

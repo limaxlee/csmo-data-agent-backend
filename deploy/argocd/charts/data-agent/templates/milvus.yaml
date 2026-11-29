@@ -1,0 +1,429 @@
+{{- if .Values.milvus.enabled }}
+{{- $name := .Values.namePrefix -}}
+{{- $m := .Values.milvus -}}
+# The data agent's own Milvus. One per environment.
+#
+# Four programs, the same four that "docker ps" shows on 10.240.35.180:
+#   etcd    the list of collections, fields and indexes
+#   MinIO   the vectors and the index files
+#   Milvus  the database itself (asks etcd and MinIO)
+#   Attu    the web page for looking into Milvus
+#
+# Each of the first three keeps its data on a disk of its own.
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-milvus-etcd-data
+  annotations:
+    # The three Milvus disks hold the data, so Argo CD never removes them,
+    # also not when the Application is deleted.
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-etcd
+spec:
+  accessModes:
+    {{- toYaml $m.etcd.persistence.accessModes | nindent 4 }}
+  storageClassName: {{ $m.etcd.persistence.storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ $m.etcd.persistence.size | quote }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-milvus-minio-data
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-minio
+spec:
+  accessModes:
+    {{- toYaml $m.minio.persistence.accessModes | nindent 4 }}
+  storageClassName: {{ $m.minio.persistence.storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ $m.minio.persistence.size | quote }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-milvus-data
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus
+spec:
+  accessModes:
+    {{- toYaml $m.persistence.accessModes | nindent 4 }}
+  storageClassName: {{ $m.persistence.storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ $m.persistence.size | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-milvus-etcd
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-etcd
+spec:
+  # Exactly one. Two etcd processes must never open the same data folder.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: data-agent
+      app.kubernetes.io/component: milvus-etcd
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: data-agent
+        app.kubernetes.io/component: milvus-etcd
+        {{- if not .Values.dataPodsIstioSidecar }}
+        sidecar.istio.io/inject: "false"
+        {{- end }}
+      {{- if not .Values.dataPodsIstioSidecar }}
+      annotations:
+        sidecar.istio.io/inject: "false"
+      {{- end }}
+    spec:
+      # No automatic <SERVICE>_PORT variables. etcd reads every variable
+      # that starts with ETCD_ as a setting, so none may arrive by accident.
+      enableServiceLinks: false
+      imagePullSecrets:
+        {{- range .Values.imagePullSecrets }}
+        - name: {{ . }}
+        {{- end }}
+      containers:
+        - name: etcd
+          image: "{{ $m.etcd.image }}:{{ $m.etcd.tag }}"
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          # The same settings as in Milvus's own docker-compose file. The
+          # data goes into a sub-folder of the disk, which etcd creates
+          # with the access rights it wants.
+          command:
+            - etcd
+            - --advertise-client-urls=http://{{ $name }}-milvus-etcd:{{ $m.etcd.port }}
+            - --listen-client-urls=http://0.0.0.0:{{ $m.etcd.port }}
+            - --data-dir=/etcd/data
+          env:
+            - name: ETCD_AUTO_COMPACTION_MODE
+              value: revision
+            - name: ETCD_AUTO_COMPACTION_RETENTION
+              value: "1000"
+            - name: ETCD_QUOTA_BACKEND_BYTES
+              value: "4294967296"
+            - name: ETCD_SNAPSHOT_COUNT
+              value: "50000"
+          ports:
+            - name: client
+              containerPort: {{ $m.etcd.port }}
+          volumeMounts:
+            - name: data
+              mountPath: /etcd
+          resources:
+            {{- toYaml $m.etcd.resources | nindent 12 }}
+          startupProbe:
+            tcpSocket:
+              port: client
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["etcdctl", "--endpoints=http://127.0.0.1:{{ $m.etcd.port }}", "endpoint", "health"]
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: client
+            periodSeconds: 30
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $name }}-milvus-etcd-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-milvus-etcd
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-etcd
+spec:
+  selector:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-etcd
+  ports:
+    - name: tcp-etcd
+      port: {{ $m.etcd.port }}
+      targetPort: client
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-milvus-minio
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-minio
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: data-agent
+      app.kubernetes.io/component: milvus-minio
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: data-agent
+        app.kubernetes.io/component: milvus-minio
+        {{- if not .Values.dataPodsIstioSidecar }}
+        sidecar.istio.io/inject: "false"
+        {{- end }}
+      {{- if not .Values.dataPodsIstioSidecar }}
+      annotations:
+        sidecar.istio.io/inject: "false"
+      {{- end }}
+    spec:
+      # No automatic <SERVICE>_PORT variables. MinIO reads variables that
+      # start with MINIO_ as settings.
+      enableServiceLinks: false
+      imagePullSecrets:
+        {{- range .Values.imagePullSecrets }}
+        - name: {{ . }}
+        {{- end }}
+      containers:
+        - name: minio
+          image: "{{ $m.minio.image }}:{{ $m.minio.tag }}"
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          # No user and password are set: MinIO then uses the pair that is
+          # built into the image, and Milvus uses the same pair by default.
+          args:
+            - minio
+            - server
+            - /minio_data
+            - --address
+            - ":{{ $m.minio.port }}"
+            - --console-address
+            - ":9001"
+          ports:
+            - name: api
+              containerPort: {{ $m.minio.port }}
+          volumeMounts:
+            - name: data
+              mountPath: /minio_data
+          resources:
+            {{- toYaml $m.minio.resources | nindent 12 }}
+          startupProbe:
+            httpGet:
+              path: /minio/health/live
+              port: api
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /minio/health/live
+              port: api
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /minio/health/live
+              port: api
+            periodSeconds: 30
+            timeoutSeconds: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $name }}-milvus-minio-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-milvus-minio
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-minio
+spec:
+  selector:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus-minio
+  ports:
+    - name: tcp-minio
+      port: {{ $m.minio.port }}
+      targetPort: api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-milvus
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus
+spec:
+  # Exactly one: this is Milvus "standalone", one process on its own data.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: data-agent
+      app.kubernetes.io/component: milvus
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: data-agent
+        app.kubernetes.io/component: milvus
+        {{- if not .Values.dataPodsIstioSidecar }}
+        sidecar.istio.io/inject: "false"
+        {{- end }}
+      {{- if not .Values.dataPodsIstioSidecar }}
+      annotations:
+        sidecar.istio.io/inject: "false"
+      {{- end }}
+    spec:
+      # No automatic <SERVICE>_PORT variables. Milvus reads variables as
+      # settings too.
+      enableServiceLinks: false
+      # Time to finish writing before the pod is stopped.
+      terminationGracePeriodSeconds: 60
+      imagePullSecrets:
+        {{- range .Values.imagePullSecrets }}
+        - name: {{ . }}
+        {{- end }}
+      containers:
+        - name: milvus
+          image: "{{ $m.image }}:{{ $m.tag }}"
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          args: ["milvus", "run", "standalone"]
+          env:
+            # The etcd and the MinIO of this same release.
+            - name: ETCD_ENDPOINTS
+              value: {{ $name }}-milvus-etcd:{{ $m.etcd.port }}
+            - name: MINIO_ADDRESS
+              value: {{ $name }}-milvus-minio:{{ $m.minio.port }}
+          ports:
+            - name: milvus
+              containerPort: {{ $m.port }}
+            - name: health
+              containerPort: {{ $m.healthPort }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/milvus
+          resources:
+            {{- toYaml $m.resources | nindent 12 }}
+          # /healthz is Milvus's own answer to "are you working". If etcd or
+          # MinIO is not up yet, Milvus stops and is started again until
+          # they are. A few restarts right after a first sync are normal.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $name }}-milvus-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-milvus
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus
+spec:
+  selector:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus
+  ports:
+    - name: tcp-milvus
+      port: {{ $m.port }}
+      targetPort: milvus
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-attu
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: attu
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: data-agent
+      app.kubernetes.io/component: attu
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: data-agent
+        app.kubernetes.io/component: attu
+        {{- if not .Values.dataPodsIstioSidecar }}
+        sidecar.istio.io/inject: "false"
+        {{- end }}
+      {{- if not .Values.dataPodsIstioSidecar }}
+      annotations:
+        sidecar.istio.io/inject: "false"
+      {{- end }}
+    spec:
+      enableServiceLinks: false
+      imagePullSecrets:
+        {{- range .Values.imagePullSecrets }}
+        - name: {{ . }}
+        {{- end }}
+      containers:
+        - name: attu
+          image: "{{ $m.attu.image }}:{{ $m.attu.tag }}"
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          env:
+            # The address Attu offers in its "connect" form: the Milvus of
+            # this same release.
+            - name: MILVUS_URL
+              value: {{ $name }}-milvus:{{ $m.port }}
+            - name: SERVER_PORT
+              value: {{ $m.attu.port | quote }}
+          ports:
+            - name: http
+              containerPort: {{ $m.attu.port }}
+          resources:
+            {{- toYaml $m.attu.resources | nindent 12 }}
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+{{- end }}

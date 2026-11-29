@@ -45,6 +45,15 @@ spec:
       labels:
         app.kubernetes.io/name: data-agent
         app.kubernetes.io/component: postgres
+        {{- if not .Values.dataPodsIstioSidecar }}
+        sidecar.istio.io/inject: "false"
+        {{- end }}
+      {{- if not .Values.dataPodsIstioSidecar }}
+      # No Istio sidecar, so that the door for pgAdmin (external-access.yaml)
+      # reaches Postgres directly.
+      annotations:
+        sidecar.istio.io/inject: "false"
+      {{- end }}
     spec:
       enableServiceLinks: false
       imagePullSecrets:

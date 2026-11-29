@@ -30,9 +30,11 @@ secret:
 # The data agent's own Postgres. One per environment.
 postgres:
   image: docker-remote.bart.sec.samsung.net/postgres
-  # The defect agent runs this same image on the same kind of disk in this
-  # cluster.
-  tag: "16-alpine"
+  # Version 17, like the Postgres on 10.240.35.180 that the backend runs on
+  # today. The defect agent runs 16-alpine on the same kind of disk in this
+  # cluster. Choose the version before the first start: another major
+  # version cannot open an existing database without moving its data.
+  tag: "17-alpine"
   port: 5432
   # Name of the database, and of the user the backend connects as. Both are
   # created, with the password from the Secret, when Postgres starts on an
@@ -53,6 +55,108 @@ postgres:
     size: 10Gi
     accessModes:
       - ReadWriteOnce
+
+# The data agent's own Milvus, with the etcd and the MinIO it needs, and the
+# Attu web page. One set per environment. These are the same four images, in
+# the same versions, that run on the server 10.240.35.180 today (docker ps
+# there: milvus-standalone, milvus-etcd, milvus-minio, attu).
+#
+# A new Milvus is empty. Its data is copied in afterwards.
+#
+# enabled: false leaves all four out. The Milvus MCP server then needs the
+# address of a Milvus elsewhere: MILVUS_HOST and MILVUS_PORT in milvusMcp.env.
+milvus:
+  enabled: true
+  image: docker-remote.bart.sec.samsung.net/milvusdb/milvus
+  tag: "v2.4.5"
+  port: 19530
+  # Milvus answers GET /healthz here.
+  healthPort: 9091
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      cpu: "4"
+      memory: 8Gi
+  # /var/lib/milvus: Milvus's own working files. Argo CD never deletes the
+  # three disks of this block.
+  persistence:
+    storageClass: nfs-csi
+    size: 20Gi
+    accessModes:
+      - ReadWriteOnce
+
+  # etcd keeps the list of collections, fields and indexes.
+  etcd:
+    image: quay-docker-remote.bart.sec.samsung.net/coreos/etcd
+    tag: "v3.5.5"
+    port: 2379
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+    persistence:
+      storageClass: nfs-csi
+      size: 5Gi
+      accessModes:
+        - ReadWriteOnce
+
+  # MinIO keeps the vectors and the index files. This is the big disk.
+  # Milvus and MinIO use the user and password that are built into both
+  # images, as on the server. MinIO has no door to outside the cluster.
+  minio:
+    image: docker-remote.bart.sec.samsung.net/minio/minio
+    tag: "RELEASE.2023-03-20T20-16-18Z"
+    port: 9000
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 2Gi
+    persistence:
+      storageClass: nfs-csi
+      size: 50Gi
+      accessModes:
+        - ReadWriteOnce
+
+  # Attu: the web page for looking into Milvus. It keeps no data.
+  attu:
+    image: docker-remote.bart.sec.samsung.net/zilliz/attu
+    tag: "v2.6.1"
+    port: 3000
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+
+# Doors from outside the cluster, for example from your PC. A door is one
+# port number that is opened on every machine of the cluster, so the address
+# is <IP of any cluster machine>:<port>. Allowed numbers: 30000 to 32767, and
+# a number can be used only once in the whole cluster. 0 means no door.
+#
+#   postgres: for pgAdmin. Asks for the database password.
+#   attu:     the Attu page in a browser. No password, as on the server.
+#   milvus:   Milvus itself, for copying data in and for programs outside
+#             the cluster that write vectors. No password, as on the server.
+externalAccess:
+  postgresNodePort: 0
+  attuNodePort: 0
+  milvusNodePort: 0
+
+# The pods that hold or show data (Postgres, Milvus, etcd, MinIO, Attu) run
+# without the Istio sidecar. A door from outside then reaches the program
+# directly, whatever the mesh demands between pods. true puts the sidecar
+# back on these five.
+dataPodsIstioSidecar: false
 
 backend:
   image: dice-docker-local.bart.sec.samsung.net/cosmo-data-agent-backend
@@ -150,9 +254,11 @@ milvusMcp:
       memory: 4Gi
   # Plain settings (names from the MCP server's common/config.py).
   # SERVER_PORT and the two object storage keys are set by the chart.
+  #
+  # MILVUS_HOST and MILVUS_PORT are not written here: with milvus.enabled
+  # the chart points this server at the Milvus of the same release. Only
+  # with milvus.enabled: false do both lines belong here.
   env:
-    MILVUS_HOST: ""
-    MILVUS_PORT: "19530"
     MILVUS_DB_NAME: ""
     FEATURE_EXTRACTOR_HOST: ""
     FEATURE_EXTRACTOR_PORT: ""

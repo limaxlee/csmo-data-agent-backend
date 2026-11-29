@@ -1,5 +1,9 @@
 {{- $name := .Values.namePrefix -}}
+{{- $ns := .Release.Namespace -}}
 {{- $secret := .Values.secret -}}
+{{- if and .Values.milvus.enabled (or .Values.milvusMcp.env.MILVUS_HOST .Values.milvusMcp.env.MILVUS_PORT) }}
+{{- fail "milvus.enabled is true, so the chart sets MILVUS_HOST and MILVUS_PORT itself. Remove both lines from milvusMcp.env." }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -35,6 +39,13 @@ spec:
           env:
             - name: SERVER_PORT
               value: {{ .Values.milvusMcp.port | quote }}
+            {{- if .Values.milvus.enabled }}
+            # The Milvus of this same release.
+            - name: MILVUS_HOST
+              value: {{ $name }}-milvus.{{ $ns }}.svc.cluster.local
+            - name: MILVUS_PORT
+              value: {{ .Values.milvus.port | quote }}
+            {{- end }}
             {{- range $k, $v := .Values.milvusMcp.env }}
             {{- if not (empty $v) }}
             - name: {{ $k }}

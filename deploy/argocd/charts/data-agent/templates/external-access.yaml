@@ -1,0 +1,74 @@
+{{- $name := .Values.namePrefix -}}
+{{- $ext := .Values.externalAccess -}}
+# Doors from outside the cluster (for example your PC).
+#
+# A Service of type NodePort opens one port number on every machine of the
+# cluster and passes what arrives there on to one program. The address from
+# outside is therefore:   <IP of any cluster machine>:<port number>
+#
+# A door exists only if its number is set in the values file. Everything
+# inside the cluster keeps using the internal names and is not affected.
+{{- if $ext.postgresNodePort }}
+---
+# For pgAdmin. Postgres asks for the password from the Secret.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-postgres-external
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: postgres
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: postgres
+  ports:
+    - name: tcp-postgres
+      port: {{ .Values.postgres.port }}
+      targetPort: postgres
+      nodePort: {{ $ext.postgresNodePort | int }}
+{{- end }}
+{{- if and .Values.milvus.enabled $ext.attuNodePort }}
+---
+# The Attu page, for a browser. Attu has no login of its own.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-attu-external
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: attu
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: attu
+  ports:
+    - name: http-attu
+      port: {{ .Values.milvus.attu.port }}
+      targetPort: http
+      nodePort: {{ $ext.attuNodePort | int }}
+{{- end }}
+{{- if and .Values.milvus.enabled $ext.milvusNodePort }}
+---
+# Milvus itself, for copying data in and for programs outside the cluster
+# that write vectors. Milvus asks for no password, as on the server.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-milvus-external
+  labels:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: data-agent
+    app.kubernetes.io/component: milvus
+  ports:
+    - name: tcp-milvus
+      port: {{ .Values.milvus.port }}
+      targetPort: milvus
+      nodePort: {{ $ext.milvusNodePort | int }}
+{{- end }}

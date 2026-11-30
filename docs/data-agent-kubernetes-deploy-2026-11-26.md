@@ -11,6 +11,28 @@ Updated 2026-11-29, twice.
   (Check 8) and four steps (C6, C7, D6, D7). The later steps of Part C and Part D moved up by
   two numbers: the stage test is C8 now, and the switch is D8.
 
+Updated 2026-11-30, after your second round of checks.
+
+- The registry login works now (Check 1).
+- The Milvus on the server uses 12.69 GiB of memory. The chart allowed Milvus 8 GiB. It now
+  keeps 12 GiB free for it and allows 24 GiB. MinIO went from 2 GiB to 4 GiB.
+- The code folders on the server are where this guide assumed. A5 now names the frontend
+  folder.
+- Still missing from Check 8: the sizes of the three Milvus data folders. Step 1 there is now
+  one line to paste.
+- You confirmed that stage DICE has no SSO, only the stand-in login. The guide was built on
+  that already. The sentences that left it open are gone (Check 4, and Decisions, point 3).
+- Decisions, point 11 compares the doors with the way you reach MongoDB in Compass.
+- Check 8, step 2 now says which node to take for `NODE-IP`: one that runs the defect agent.
+  It also says why every node works.
+- Part A has a new section, "How to paste the commands". The big boxes of A2 to A5 are cut
+  into small pieces, each with its own "You should see". The commands are the same, with two
+  changes: `rm -rf` names its folder in full, and the tag is printed before the build.
+- A1 explains why the list of things to keep out of the images names folders of the defect
+  agent.
+- A5 is checked against the frontend `Dockerfile` and run script you showed me. Both fit,
+  and nothing in them has to change. A5 got one more piece, a look into the built image.
+
 No secret values are written here. Where a key or password is needed, the text says where to
 copy it from.
 
@@ -253,7 +275,7 @@ addition, a door from outside.
 | Database password | Invented by you in C1 | Invented by you in D1, a different one |
 | Forwarding rule (`VirtualService`) | `data-agent-stage` | `data-agent` |
 | Signing secret is copied from | Secret `dice-stage-runtime`, key `service-jwt` | Secret `dice-runtime`, key `service-jwt` |
-| Login | The login service of stage DICE | Samsung SSO, as today |
+| Login | The stand-in login of stage DICE: you type a login ID, without a password. Stage has no SSO | Samsung SSO, as today |
 
 The same in both:
 
@@ -267,7 +289,7 @@ The same in both:
 | Images you build | `cosmo-data-agent-backend`, `cosmo-data-agent-frontend`, `cosmo-mongodb-mcp-server`, `cosmo-milvus-mcp-server` |
 | Images that are not yours | `postgres:17-alpine`, `milvusdb/milvus:v2.4.5`, `minio/minio:RELEASE.2023-03-20T20-16-18Z` and `zilliz/attu:v2.6.1` from `docker-remote.bart.sec.samsung.net`, and `coreos/etcd:v3.5.5` from `quay-docker-remote.bart.sec.samsung.net`. The last four are exactly what the server runs. Nothing to build |
 | Objects the chart creates | Nine Deployments: `data-agent-backend`, `data-agent-frontend`, `data-agent-mongodb-mcp`, `data-agent-milvus-mcp`, `data-agent-postgres`, `data-agent-milvus`, `data-agent-milvus-etcd`, `data-agent-milvus-minio`, `data-agent-attu`. Eight internal Services with the same names (all but Attu). Three doors: `data-agent-postgres-external`, `data-agent-attu-external`, `data-agent-milvus-external`. Four disk claims: `data-agent-postgres-data`, `data-agent-milvus-data`, `data-agent-milvus-etcd-data`, `data-agent-milvus-minio-data`. One `VirtualService` |
-| IP of a node | Kubernetes Dashboard, "Nodes" in the left menu (under "Cluster"), click one, line "InternalIP". Any node will do, for every door. You write one down in Check 8 |
+| IP of a node (`NODE-IP`) | Kubernetes Dashboard, namespace `dice`, "Pods", a pod whose name starts with `defect-studio`, the link in its line "Node", then the line "InternalIP". Any node will do, for every door. You write one down in Check 8, step 2 |
 
 ---
 
@@ -303,8 +325,9 @@ You asked for one way, not a list of options. These are the choices built into t
 3. **Stage and production each have their own database.** It follows from point 2, because
    each namespace gets its own Postgres pod. It also has to be so, for two reasons from the
    code:
-   - On stage DICE, as I understood it on 2026-11-21, login is a simulator: a person on its
-     allow list types a login ID and is logged in as that ID, without a password
+   - Stage DICE has no SSO. You confirmed that on 2026-11-30. Its login is a stand-in, which
+     this guide calls the login simulator: a person on its allow list types a login ID and is
+     logged in as that ID, without a password
      (`mvp-vision-ai-platform/web-auth/app/dev-login`). On a shared database, anyone on that
      list could type a colleague's ID and read that colleague's real chats, or type an admin's
      ID and be an admin.
@@ -386,6 +409,12 @@ You asked for one way, not a list of options. These are the choices built into t
     Attu and Postgres from your PC. The gateway cannot do that: it forwards web pages under a
     path of the shared address. Postgres is not a web page, and Attu cannot live under a
     path. A door gives each of them an address of the kind you use today, an IP and a port.
+    - **It is the kind of address you type into MongoDB Compass today**: a host and a port,
+      there `dev.gtrai.sec.samsung.net` and `27017`. pgAdmin gets a host and a port in the
+      same way, and so does anything that talks to Milvus. Two things look different. The
+      host is the IP of a node and not a name, because I know of no name that stands for a
+      node. And the port is not the usual one (5432, 19530) but a number from 30000 to 32767, because
+      Kubernetes opens doors only in that range.
     - Three doors per environment: Postgres (for pgAdmin), Attu (for a browser), and Milvus
       itself (for copying the data in, and for programs outside the cluster that write
       vectors).
@@ -425,18 +454,19 @@ lines of `deploy/argocd/environments/stage/data-agent.yaml`.
 Do these first. Each takes a few minutes, and each one can stop the whole plan, so it is better
 to know now.
 
-**Results, 2026-11-29.** You ran all seven.
+**Results, 2026-11-29 and 2026-11-30.** Two things are still open: step 3 of Check 4, and
+the three folder sizes of Check 8.
 
 | Check | Result |
 |---|---|
-| 1. Registry | Not passed yet. Your own account was refused (`Bad Credentials`). Part A needs the build account (`DOCKER_USERNAME`, `DOCKER_PASSWORD`) and the answer `Login Succeeded` |
+| 1. Registry | Passed on 2026-11-30: `Login Succeeded`, with the user `m.alenova` and a key as the password. The server remembers the login, so the pushes of Part A do not ask again. Whether the account may write shows at the first push (A2) |
 | 2. Branch and Argo CD | Passed. The branch is `master`, not `main`. This guide and the two Application files say `master` now |
 | 3. `/data-agent` free on stage | Passed |
 | 4. Stage login | Steps 1 and 2 passed. Step 3 is open: the form has to be sent with its button |
 | 5. Outside systems | Passed, three times `True` |
-| 6. Values | Passed. Every line of the two values files equals the server. The server's Postgres is version 17, so the chart uses 17 too |
+| 6. Values | Passed. Every line of the two values files equals the server. The server's Postgres is version 17, so the chart uses 17 too. The container list of 2026-11-30 shows the same names and images again |
 | 7. Disk and command line | Passed |
-| 8. The Milvus on the server, and a node's address | New on 2026-11-29. Not run yet |
+| 8. The Milvus on the server, and a node's address | Partly done on 2026-11-30. Step 1: the memory is known (Milvus 12.69 GiB, etcd 100 MiB, MinIO 1.3 GiB, Attu 163 MiB) and the chart is changed for it. The three folder sizes are missing. Step 2: you saw that every node has an address of its own. Any one of them will do, and the step now says to take a node that runs the defect agent. Step 3: no result yet |
 
 ### Check 1. Can you push images to the registry?
 
@@ -503,8 +533,10 @@ list is the setting `DEV_LOGIN_ALLOWED_IDS` of the stage login service. It is se
 Application of stage DICE, under `webAuth.env`. Add your ID there, or ask the person who
 looks after stage DICE.
 
-If step 2 shows Samsung SSO instead of a form, stage has real SSO now. That is fine too. Carry
-on.
+Stage has no Samsung SSO, so no SSO page appears in this check. The form is the whole login
+on stage. It does not prove who you are. It only puts the ID you typed into the pass that the
+data agent reads. That is enough for testing, and it is the reason stage has a database of
+its own (Decisions, point 3).
 
 ### Check 5. Do the outside systems accept connections from other machines?
 
@@ -618,33 +650,71 @@ not written here.
 
 Added on 2026-11-29, for Milvus and for the doors. Three small things.
 
-1. **How much memory and disk today's Milvus uses.** On the server `10.240.35.180`:
+1. **How much memory and disk today's Milvus uses.**
+
+   The memory you measured on 2026-11-30 with `sudo docker stats --no-stream`:
+
+   | Container | Memory in use | The chart keeps free | The chart allows at most |
+   |---|---|---|---|
+   | `milvus-standalone` | 12.69 GiB | 12 GiB | 24 GiB |
+   | `milvus-minio` | 1.3 GiB | 1 GiB | 4 GiB |
+   | `milvus-etcd` | 100 MiB | 256 MiB | 1 GiB |
+   | `attu` | 163 MiB | 256 MiB | 512 MiB |
+
+   Milvus and MinIO were allowed too little before (8 GiB and 2 GiB) and are raised.
+   The defect agent already runs pods with 16 GiB kept free and 24 GiB allowed in both
+   namespaces, so numbers of this size are nothing new for the cluster.
+
+   The disk is still missing. On the server `10.240.35.180`, paste this one line:
 
    ```bash
-   sudo docker stats --no-stream milvus-standalone milvus-etcd milvus-minio attu
-   sudo docker inspect milvus-standalone milvus-etcd milvus-minio --format '{{.Name}}{{range .Mounts}}  {{.Source}}{{end}}'
+   sudo sh -c 'docker inspect milvus-standalone milvus-etcd milvus-minio --format "{{range .Mounts}}{{println .Source}}{{end}}" | grep . | xargs du -sh'
    ```
 
-   The first line shows the memory each of the four uses now, in the column `MEM USAGE`. The
-   second prints, for each of the three, the folder on the server where it keeps its data.
-   Ask for the size of each folder it printed:
+   It looks up the folders on the server where the three containers keep their data, and
+   prints the size of each one. On a big folder it can take a minute or two.
 
-   ```bash
-   sudo du -sh /the/folder/that/was/printed
-   ```
+   **You should see:** three lines or a few more, each with a size and a folder, for example
+   `23G  /home/cosmo/.../volumes/minio`.
 
-   **Tell me:** the four `MEM USAGE` values and the three sizes. The chart starts with at most
-   8 GB of memory for Milvus, and with disks of 20 GB (Milvus), 5 GB (etcd) and 50 GB (MinIO).
-   If the server uses more, I raise the numbers before the first Sync.
+   **Tell me:** those lines. The chart starts with disks of 20 GB (Milvus), 5 GB (etcd) and
+   50 GB (MinIO). If a folder is bigger than its disk, I raise the number. That has to happen
+   before the first Sync (C3). Parts A and B do not wait for it.
 
-2. **The IP address of a node.** In the Kubernetes Dashboard, open "Nodes" in the left menu
-   (under "Cluster") and click any node.
-   **You should see:** a line "InternalIP" with an address that looks like `10.x.x.x`. Write
-   it down. It is the first half of every door address. This guide writes it as `NODE-IP`.
-   Any node will do, for all three doors.
+2. **The IP address of a node.** This guide writes it as `NODE-IP`. It is the first half of
+   every door address. Take it from a node that runs the defect agent. Such a node is
+   certainly a working machine of the cluster.
 
-   If the left menu has no "Nodes", open any pod instead. Its page has a line "Node" with a
-   link to the same node page.
+   1. In the Kubernetes Dashboard, set the namespace selector to `dice` and open "Pods".
+   2. Click a pod whose name starts with `defect-studio`.
+   3. On its page, click the link in the line "Node".
+   4. **You should see:** a line "InternalIP" with an address that looks like `10.x.x.x`.
+      Write it down. That is your `NODE-IP`. Use it everywhere in this guide: for all three
+      doors, on stage and in production.
+
+   The defect agent has several pods, and they may sit on different nodes. Any one of them
+   will do.
+
+   Picking a node only decides which entrance you use from your PC. It does not decide where
+   the data agent runs. Kubernetes places the data agent's pods itself, possibly on other
+   nodes, and the door still leads to them. The defect agent is not affected either.
+
+   The left menu also has "Nodes" (under "Cluster"), which lists every node of the cluster.
+   Every node shows a different InternalIP. That is expected, and there is no "right" one to
+   find. Every one of them works as `NODE-IP`.
+
+   Why any of them works: the cluster is like one building with several entrances. Each node
+   is an entrance with a street address of its own. A door number, for example 31432, is
+   opened at every entrance at once, and every entrance leads to the same Postgres, also
+   when the Postgres pod runs on another node. If the first node's InternalIP is `10.1.1.1`
+   and the second one's is `10.1.1.2`, then `10.1.1.1:31432` and `10.1.1.2:31432` end in the
+   same database.
+
+   The node does not tell stage and production apart. The door number does: numbers that
+   start with 31 are stage, numbers that start with 30 are production.
+
+   If the node you picked is ever switched off or replaced, use the InternalIP of another
+   node. Nothing else changes.
 
 3. **Does a door of this kind reach your PC at all?** The cluster most likely has one
    already. In the Dashboard, set the namespace selector to "All namespaces" and open
@@ -673,21 +743,54 @@ The three Python images are built in a new, clean folder, not in the folders you
 The reason: today's folders contain the real `config.yaml` and the log files, and both would
 end up inside an image that many people can download.
 
+### How to paste the commands
+
+Each line in a grey box is one command. The terminal runs the lines from top to bottom, one
+after the other. You may paste several lines at once. The terminal still runs them one by
+one. Press Enter once after pasting, so that the last line runs too.
+
+**Do not paste a whole step at once.** A2 to A5 are cut into pieces for this reason. Paste
+one piece, wait until the prompt (`cosmo@data11:~$`) is back, compare with "You should see",
+and only then paste the next piece. The terminal does not stop when a line fails. With
+everything pasted at once, a failed check would be followed by the build and the push anyway.
+
+Four more things to know:
+
+- **Stay in the same terminal window for all pieces of one step.** A line like `REG=...` or
+  `TAG=...` stores a value under a name, and later lines use it as `$REG` or `$TAG`. The
+  values live only in that window. If the window was closed or the connection was lost,
+  start the step again with its piece 1. Nothing is damaged by doing a piece twice.
+- **A line with `sudo` may ask for the password** of the user `cosmo`. Nothing is shown
+  while you type it. Lines pasted after a password question can get lost, so every `sudo`
+  line here is the last line of its piece. Wherever else in this guide a box has several
+  `sudo` lines, paste them one line at a time.
+- **An empty line does nothing**, and text after a `#` is a note for you. The terminal
+  ignores both.
+- **The box in A1 that starts with `cat >` and ends with `EOF` is the exception.** It writes
+  a file, and its lines belong together. Paste it whole.
+
 ### A1. Prepare
 
+The registry login from Check 1 is remembered on the server, so there is nothing to log in
+to again. If a push later answers `unauthorized`, repeat the line of Check 1.
+
 ```bash
-sudo docker login dice-docker-local.bart.sec.samsung.net      # Check 1, if not done yet
-ls -d /home/cosmo/projects/*/*/.git                           # lists the code folders
+ls -d /home/cosmo/projects/*/*/.git
 ```
 
-The second line shows where the four code folders are. The run scripts suggest these three for
-the Python programs. If yours differ, change the `SRC=` line in A2, A3 and A4.
+This line shows where the four code folders are. You ran it on 2026-11-30. These are
+the four, and they are the folders the `SRC=` lines of A2, A3 and A4 and the `cd` line of A5
+already use:
 
 ```
 /home/cosmo/projects/data-agent-backend/cosmo-data-agent-backend
 /home/cosmo/projects/mongodb-mcp-server/cosmo-mongodb-mcp-server
 /home/cosmo/projects/milvus-mcp-server/cosmo-milvus-mcp-server
+/home/cosmo/projects/data-agent-frontend/cosmo-data-agent-frontend
 ```
+
+The list on the server has three more folders with similar names: `da-backend`, `da-frontend`
+and `COSMO/cosmo-data-backend`. They are other projects. Nothing in this guide uses them.
 
 Now write the list of things that must stay out of the images. Paste the whole block:
 
@@ -704,6 +807,7 @@ cat > ~/k8s-images/dockerignore <<'EOF'
 */config.yaml
 */DEPLOY*
 */ARGOCD*
+# Only in the copy on the development PC. A guard, in case they ever arrive.
 */defect-studio-backend-service
 */defect-studio-train-service
 */mvp-vision-ai-platform
@@ -713,6 +817,23 @@ EOF
 
 `*/config.yaml` is the important line. The code folder has a `config.yaml` of its own, and it
 has held real keys. This line keeps it out. The image gets a one-line `config.yaml` instead.
+
+**Why the last four lines name folders of the defect agent and of DICE.** The company's
+backend repo does not have these folders, so today these lines do nothing. A line that
+matches no folder is skipped without a message. They are there for one case:
+
+- The `Dockerfile` copies the whole code folder into the image
+  (`COPY ./cosmo-data-agent-backend ...`), and A2 fills that folder with `git clone`, which
+  takes everything that is committed.
+- In the copy of the backend repo on the development PC, these four folders lie inside the
+  code folder and are committed to Git (since 2026-11-19, about 560 files). They are
+  reference material: the defect agent's code and deployment files, and the DICE chart.
+- If they ever travel to the company repo together with a code change, they would be packed
+  into the data agent image without anyone noticing, and everyone who can use the registry
+  could download them. The four lines prevent that.
+
+The two lines above them, `*/DEPLOY*` and `*/ARGOCD*`, are the same kind of guard for the
+notes files of that PC. The line that starts with `#` is a comment. Docker does not read it.
 
 ### A2. Backend
 
@@ -728,129 +849,290 @@ tests/infra/test_postgresql_client.py
 
 Before you build: commit these four files, bring them to the company repo the way you
 normally do, and run `git pull` in the backend code folder on the server. Pulling does not
-touch the running container. The block below checks that the change has arrived.
+touch the running container. Piece 2 below checks that the change has arrived.
+
+Five pieces. Paste one, wait for the prompt, compare, then paste the next
+([How to paste the commands](#how-to-paste-the-commands)).
+
+**Piece 1 of 5: which code goes into the image.**
 
 ```bash
 REG=dice-docker-local.bart.sec.samsung.net
 SRC=/home/cosmo/projects/data-agent-backend/cosmo-data-agent-backend
+git -C $SRC status --short
+git -C $SRC log -1 --oneline
+```
 
-git -C $SRC status --short       # should print nothing
-git -C $SRC log -1 --oneline     # the version that goes into the image
+The first two lines store the registry address and the code folder under the names `REG` and
+`SRC`. They print nothing. The third line lists files in the code folder that differ from
+what is committed. The fourth prints the last commit.
 
-mkdir -p ~/k8s-images/backend && cd ~/k8s-images/backend
-rm -rf cosmo-data-agent-backend
+**You should see:** one line with a short code and a commit message, for example
+`7561e6b admin endpoints`. That is the version that goes into the image.
+
+If more lines appear above it, they come from the third line:
+
+| Line starts with | Meaning | What to do |
+|---|---|---|
+| ` M` and names a code file | That file was changed on the server and the change is not committed. Piece 2 copies committed code only, so the change would be missing from the image | Commit and push it first, the way you normally do, then start A2 again |
+| ` M` and names `config.yaml` | The settings file of the server | Nothing. It stays out of the image anyway. Do not commit it: it can hold keys |
+| `??` | A file Git does not know, for example a log folder | Nothing. It is not copied either. Only if it is code the program needs, commit it first |
+
+**Piece 2 of 5: a clean copy of the code, in a new folder.**
+
+```bash
+mkdir -p ~/k8s-images/backend
+cd ~/k8s-images/backend
+rm -rf ~/k8s-images/backend/cosmo-data-agent-backend
 git clone -q $SRC cosmo-data-agent-backend
-grep -q POSTGRESQL_DB_PASSWORD cosmo-data-agent-backend/common/config.py && echo "password setting: present" || echo "password setting: MISSING, stop here"
 cp $(dirname $SRC)/Dockerfile Dockerfile
 cp ~/k8s-images/dockerignore .dockerignore
 echo "server_port: 18080" > config.yaml
-
-TAG=$(date +%Y.%m.%d)-$(git -C cosmo-data-agent-backend rev-parse --short HEAD)
-sudo docker build -t $REG/cosmo-data-agent-backend:$TAG .
-sudo docker run --rm $REG/cosmo-data-agent-backend:$TAG cat config.yaml
-sudo docker push $REG/cosmo-data-agent-backend:$TAG
-echo "backend tag: $TAG"
+pwd
+ls -a
+grep -q POSTGRESQL_DB_PASSWORD cosmo-data-agent-backend/common/config.py && echo "password setting: present" || echo "password setting: MISSING, stop here"
 ```
 
 What the lines do:
 
-- `git status --short` lists changes that exist only on the server and are not committed.
-  `git clone` in the next step copies committed code only. If the line prints something, those
-  changes would be missing from the image. Commit and push them first, the way you normally do,
-  then start A2 again.
-- `git clone` makes a clean copy of exactly the version that runs today.
+- `mkdir` and `cd` make the work folder and go into it.
+- `rm -rf` removes the copy of an earlier build, if there is one. It names the work folder in
+  full, so it cannot touch the real code folder.
+- `git clone` makes a clean copy of exactly the committed version.
 - `cp $(dirname $SRC)/Dockerfile` takes the `Dockerfile` you build with today. It lies beside
   the code folder. The file is used unchanged.
-- `TAG` becomes today's date and the commit, for example `2026.11.26-7561e6b`.
+- `echo ... > config.yaml` writes the one-line settings file that goes into the image.
+- `pwd`, `ls -a` and the last line only print, so that you can check.
 
-**You should see:**
+**You should see** three things at the end:
 
+- `/home/cosmo/k8s-images/backend`
+- A list with four names besides `.` and `..`: `.dockerignore`, `Dockerfile`, `config.yaml`
+  and `cosmo-data-agent-backend`.
 - `password setting: present`. If it says `MISSING`, the code change is not in the server's
-  code folder yet. Stop, bring it there, and start A2 again. An image without it cannot log in
-  to the new database.
-- The build ends without an error.
-- The `docker run` line prints exactly one line: `server_port: 18080`. If it prints more, the
-  real `config.yaml` got into the image. Do not push. Check that `.dockerignore` exists in the
-  folder (`ls -a`) and build again.
-- The push ends with a line containing `digest: sha256:`.
-- The last line prints the tag. **Write it down.**
+  code folder yet. Stop, bring it there, and start A2 again. An image without it cannot log
+  in to the new database.
+
+If a `cp` line answers `No such file or directory`, stop and send me that line.
+
+**Piece 3 of 5: build the image.**
+
+```bash
+TAG=$(date +%Y.%m.%d)-$(git -C cosmo-data-agent-backend rev-parse --short HEAD)
+echo "backend tag: $TAG"
+sudo docker build -t $REG/cosmo-data-agent-backend:$TAG .
+```
+
+`TAG` becomes today's date and the commit, for example `2026.11.30-7561e6b`. The second line
+prints it. The third line asks for the password and builds. That takes a few minutes.
+
+**You should see:** the tag, then many lines from the build, no line with `ERROR`, and the
+prompt again.
+
+**Piece 4 of 5: look into the image.**
+
+```bash
+sudo docker run --rm $REG/cosmo-data-agent-backend:$TAG cat config.yaml
+```
+
+**You should see:** exactly one line, `server_port: 18080`. If it prints more, the real
+`config.yaml` got into the image. Do not go on to piece 5. Check that piece 2 listed
+`.dockerignore`, and build again.
+
+**Piece 5 of 5: push the image to the registry.**
+
+```bash
+sudo docker push $REG/cosmo-data-agent-backend:$TAG && echo "pushed, backend tag: $TAG"
+```
+
+**You should see:** a line containing `digest: sha256:`, and then `pushed, backend tag:` with
+the tag. **Write the tag down.**
+
+If the push answers `denied` or `unauthorized`, the last line does not appear. Your account
+may not write to the registry. See Check 1.
 
 ### A3. MongoDB MCP server
+
+The same five pieces, with the names of this program.
+
+**Piece 1 of 5.**
 
 ```bash
 REG=dice-docker-local.bart.sec.samsung.net
 SRC=/home/cosmo/projects/mongodb-mcp-server/cosmo-mongodb-mcp-server
-
 git -C $SRC status --short
 git -C $SRC log -1 --oneline
+```
 
-mkdir -p ~/k8s-images/mongodb-mcp && cd ~/k8s-images/mongodb-mcp
-rm -rf cosmo-mongodb-mcp-server
+**You should see:** one line, the last commit. For other lines, see the table in A2.
+
+**Piece 2 of 5.**
+
+```bash
+mkdir -p ~/k8s-images/mongodb-mcp
+cd ~/k8s-images/mongodb-mcp
+rm -rf ~/k8s-images/mongodb-mcp/cosmo-mongodb-mcp-server
 git clone -q $SRC cosmo-mongodb-mcp-server
 cp $(dirname $SRC)/Dockerfile Dockerfile
 cp ~/k8s-images/dockerignore .dockerignore
 echo "server_port: 10420" > config.yaml
-
-TAG=$(date +%Y.%m.%d)-$(git -C cosmo-mongodb-mcp-server rev-parse --short HEAD)
-sudo docker build -t $REG/cosmo-mongodb-mcp-server:$TAG .
-sudo docker run --rm $REG/cosmo-mongodb-mcp-server:$TAG cat config.yaml
-sudo docker push $REG/cosmo-mongodb-mcp-server:$TAG
-echo "mongodb-mcp tag: $TAG"
+pwd
+ls -a
 ```
 
-**You should see:** the same four things as in A2, with `server_port: 10420`.
+**You should see:** `/home/cosmo/k8s-images/mongodb-mcp`, and a list with `.dockerignore`,
+`Dockerfile`, `config.yaml` and `cosmo-mongodb-mcp-server`.
+
+**Piece 3 of 5.**
+
+```bash
+TAG=$(date +%Y.%m.%d)-$(git -C cosmo-mongodb-mcp-server rev-parse --short HEAD)
+echo "mongodb-mcp tag: $TAG"
+sudo docker build -t $REG/cosmo-mongodb-mcp-server:$TAG .
+```
+
+**You should see:** the tag, the build without `ERROR`, and the prompt again.
+
+**Piece 4 of 5.**
+
+```bash
+sudo docker run --rm $REG/cosmo-mongodb-mcp-server:$TAG cat config.yaml
+```
+
+**You should see:** exactly one line, `server_port: 10420`.
+
+**Piece 5 of 5.**
+
+```bash
+sudo docker push $REG/cosmo-mongodb-mcp-server:$TAG && echo "pushed, mongodb-mcp tag: $TAG"
+```
+
+**You should see:** `digest: sha256:`, then `pushed, mongodb-mcp tag:` with the tag.
+**Write the tag down.**
 
 ### A4. Milvus MCP server
+
+The same five pieces again.
+
+**Piece 1 of 5.**
 
 ```bash
 REG=dice-docker-local.bart.sec.samsung.net
 SRC=/home/cosmo/projects/milvus-mcp-server/cosmo-milvus-mcp-server
-
 git -C $SRC status --short
 git -C $SRC log -1 --oneline
+```
 
-mkdir -p ~/k8s-images/milvus-mcp && cd ~/k8s-images/milvus-mcp
-rm -rf cosmo-milvus-mcp-server
+**You should see:** one line, the last commit. For other lines, see the table in A2.
+
+**Piece 2 of 5.**
+
+```bash
+mkdir -p ~/k8s-images/milvus-mcp
+cd ~/k8s-images/milvus-mcp
+rm -rf ~/k8s-images/milvus-mcp/cosmo-milvus-mcp-server
 git clone -q $SRC cosmo-milvus-mcp-server
 cp $(dirname $SRC)/Dockerfile Dockerfile
 cp ~/k8s-images/dockerignore .dockerignore
 echo "server_port: 10422" > config.yaml
-
-TAG=$(date +%Y.%m.%d)-$(git -C cosmo-milvus-mcp-server rev-parse --short HEAD)
-sudo docker build -t $REG/cosmo-milvus-mcp-server:$TAG .
-sudo docker run --rm $REG/cosmo-milvus-mcp-server:$TAG cat config.yaml
-sudo docker push $REG/cosmo-milvus-mcp-server:$TAG
-echo "milvus-mcp tag: $TAG"
+pwd
+ls -a
 ```
 
-**You should see:** the same four things as in A2, with `server_port: 10422`.
+**You should see:** `/home/cosmo/k8s-images/milvus-mcp`, and a list with `.dockerignore`,
+`Dockerfile`, `config.yaml` and `cosmo-milvus-mcp-server`.
+
+**Piece 3 of 5.**
+
+```bash
+TAG=$(date +%Y.%m.%d)-$(git -C cosmo-milvus-mcp-server rev-parse --short HEAD)
+echo "milvus-mcp tag: $TAG"
+sudo docker build -t $REG/cosmo-milvus-mcp-server:$TAG .
+```
+
+**You should see:** the tag, the build without `ERROR`, and the prompt again.
+
+**Piece 4 of 5.**
+
+```bash
+sudo docker run --rm $REG/cosmo-milvus-mcp-server:$TAG cat config.yaml
+```
+
+**You should see:** exactly one line, `server_port: 10422`.
+
+**Piece 5 of 5.**
+
+```bash
+sudo docker push $REG/cosmo-milvus-mcp-server:$TAG && echo "pushed, milvus-mcp tag: $TAG"
+```
+
+**You should see:** `digest: sha256:`, then `pushed, milvus-mcp tag:` with the tag.
+**Write the tag down.**
 
 ### A5. Frontend
 
 The frontend image holds no keys, and its `Dockerfile` is inside its code folder. So it is built
-where you build it today. Go into the `cosmo-data-agent-frontend` folder first.
+where you build it today, in four pieces. The `Dockerfile` is used unchanged.
+
+You showed me the server's `Dockerfile` and `run_data_agent_frontend.sh` on 2026-11-30. Three
+of their lines matter for the cluster, and all three fit:
+
+| Line in the `Dockerfile` | What it means here |
+|---|---|
+| `ARG NEXT_PUBLIC_BASE_PATH="/data-agent"` | A plain build is made for the path `/data-agent`. Stage and production both use that path, so one image serves both |
+| `ENV PORT=13080` | The port the chart expects |
+| `ENV BACKEND_ORIGIN=http://10.240.35.173:18080` | Only a spare address inside the image, for the case that nobody sets one. Your run script sets another one when it starts the container (`-e BACKEND_ORIGIN=http://data_agent_backend:18080`). The chart does the same for the pod: it sets the backend pod of the same environment, `http://data-agent-backend.<namespace>.svc.cluster.local:18080`. The frontend reads the address on every request, so the one that is set wins |
+
+**Piece 1 of 4: go into the code folder and look at the version.**
 
 ```bash
+cd /home/cosmo/projects/data-agent-frontend/cosmo-data-agent-frontend
 REG=dice-docker-local.bart.sec.samsung.net
-
 git status --short
 git log -1 --oneline
-
-TAG=$(date +%Y.%m.%d)-$(git rev-parse --short HEAD)
-sudo docker build -t $REG/cosmo-data-agent-frontend:$TAG .
-sudo docker push $REG/cosmo-data-agent-frontend:$TAG
-echo "frontend tag: $TAG"
 ```
 
-This build uses the folder as it is. Lines that `git status --short` prints with an `M` are
-changed files that are not committed. They do go into the image, but Git does not know them, so
+**You should see:** one line, the last commit.
+
+This build uses the folder as it is. Lines above the commit that start with ` M` are changed
+files that are not committed. They do go into the image, but Git does not know them, so
 commit them when you can.
+
+**Piece 2 of 4: build the image.**
+
+```bash
+TAG=$(date +%Y.%m.%d)-$(git rev-parse --short HEAD)
+echo "frontend tag: $TAG"
+sudo docker build -t $REG/cosmo-data-agent-frontend:$TAG .
+```
 
 Do not add `--build-arg`. A plain build is made for the path `/data-agent`, and both stage and
 production use that path. One image serves both.
 
-**You should see:** the build and the push end without an error, and the tag is printed.
-**Write it down.**
+**You should see:** the tag, the build without `ERROR`, and the prompt again.
+
+**Piece 3 of 4: look into the image.**
+
+```bash
+sudo docker run --rm $REG/cosmo-data-agent-frontend:$TAG ls -a
+```
+
+It lists the files of the program inside the image and starts nothing.
+
+**You should see:** a short list that contains `server.js`, and no line `.env`.
+
+A `.env` in the list means that the code folder on the server has no `.dockerignore` file, so
+the local settings file was packed in. It holds an address and no key, and the address set by
+the chart still wins. Tell me before piece 4 anyway, so that the image is clean.
+
+**Piece 4 of 4: push the image.**
+
+```bash
+sudo docker push $REG/cosmo-data-agent-frontend:$TAG && echo "pushed, frontend tag: $TAG"
+```
+
+**You should see:** `digest: sha256:`, then `pushed, frontend tag:` with the tag.
+**Write the tag down.**
 
 ### A6. The four tags
 
@@ -1250,7 +1532,8 @@ Back in the browser, press "Check again".
 
 ### C6. The doors: Attu and pgAdmin from your PC
 
-You need the IP address of a node from Check 8. This guide writes it as `NODE-IP`.
+You need the IP address of a node from Check 8, step 2: the InternalIP of a node that runs
+the defect agent. This guide writes it as `NODE-IP`.
 
 **Are the three doors open?** From your PC, in PowerShell:
 
@@ -1743,7 +2026,7 @@ does not start. The tab `LOGS` says what the program itself complained about.
 | Postgres pod: `CrashLoopBackOff`. Log mentions `chown`, `Permission denied` or `Operation not permitted` | The disk does not let Postgres set up its folder | Send me the log lines. Nothing is lost, the database was never created |
 | Postgres pod log: `superuser password is not specified` | The `postgres-password` line of the Secret is empty | Correct the Secret (C1, D1). The pod starts by itself |
 | After restarting the Postgres pod, the chats are gone (C8, row 10) | The data is not on the disk | Stop here and do not go on to production. Tell me what Argo CD shows for the disk claim |
-| Pod: `Pending`, `EVENTS` mentions `Insufficient` or `quota` | The namespace does not have that much free | Lower `resources.requests` for that program in the values file |
+| Pod: `Pending`, `EVENTS` mentions `Insufficient` or `quota` | No machine of the cluster has that much free, or the namespace is not allowed that much. The Milvus pod asks for the most: 12 GiB of memory | Send me the line from `EVENTS`. The number is `resources.requests` for that program in the values file. For Milvus it is `milvus.resources.requests.memory`, and it should not go far below what Milvus really uses |
 | Pod restarts now and then, last state `OOMKilled` | It used more memory than its limit | Raise `resources.limits.memory` for that program in the values file |
 | Frontend pod never becomes ready, `EVENTS`: the check got 404 | The image was built for another base path | Build the frontend again without `--build-arg` (A5) |
 | Sync fails and the message names `headers` in the `VirtualService` | This cluster refuses the cookie removal | Add `removeCookies: false` under `virtualService:` in the values file, push, sync |
@@ -1781,10 +2064,10 @@ points are conclusions from your files, not observations.
    constructs this chart uses. All objects came out as valid YAML with the expected content:
    25 for stage and 24 for production. Argo CD uses real Helm in C2, before anything is
    created.
-2. **Your right to push to the registry** (Check 1). Your own account was refused on
-   2026-11-29, so the pushes in Part A wait for the build account. The branch and Argo CD's
-   settings you have checked since (Check 2): the company's backend repo has no `main`, its
-   branch is `master`, and you can change both.
+2. **Your right to push to the registry** (Check 1). The login works since 2026-11-30. A
+   login proves the account, not the right to write. The first push (A2) shows that. The
+   branch and Argo CD's settings you have checked (Check 2): the company's backend repo has
+   no `main`, its branch is `master`, and you can change both.
 3. **Project `dice`.** That it allows the two namespaces I conclude from `defect-stage` and
    `defect-prod`. Its list of accepted repos I have not seen. I also do not know whether the
    project itself is kept in Git somewhere. If it is, the line added by hand in B4 can
@@ -1800,13 +2083,15 @@ points are conclusions from your files, not observations.
    (`17-alpine`, to match the server), and nothing in your files shows that this cluster has
    downloaded that one before. Row 10 of the stage test (C8) is the proof.
 6. **The "Exec into pod" button of your Dashboard** (Check 7), which C5 and D5 need.
-7. **How login works on stage DICE.** The simulator is in the login service's code. Whether it
-   is switched on for stage, and who is on its list, is a setting I have not seen (Check 4).
+7. **Who is on the list of the stage login.** That stage has the stand-in login and no SSO
+   you have confirmed (2026-11-30), and Check 4 showed its form. Whether your own ID is on
+   its allow list shows in step 3 of Check 4, which is still open.
 8. **That pods get an Istio sidecar.** The image lists of `defect-prod` and `defect-stage`
    contain the sidecar image, so I expect it. Two settings depend on it: `FORWARDED_ALLOW_IPS`
    and the cookie removal.
-9. **Folder paths and container names on the server.** Taken from the run scripts. A1 and
-   Check 6 show the real ones.
+9. **Where the `Dockerfile` of each Python program lies on the server.** A2, A3 and A4 expect
+   it beside the code folder, as the run scripts suggest. The code folders and the container
+   names themselves you have confirmed (A1 and Check 6, 2026-11-30).
 10. **The values in the two values files.** Taken from the `config.yaml` files on this PC
     (Check 6).
 11. **The memory, CPU and disk numbers.** Starting values, chosen by comparing with the defect
@@ -1834,8 +2119,12 @@ points are conclusions from your files, not observations.
     that. Then the backend cannot reach Postgres, which C3 shows at once. In that case set
     `dataPodsIstioSidecar: true` in the values file, and tell me, because the doors may then
     need something else.
-18. **How much memory and disk your Milvus needs.** The numbers in the chart are starting
-    values. Check 8 gives the real ones.
+18. **How much disk your Milvus needs, and whether a node has 12 GiB of memory free.** The
+    memory numbers come from your measurement on the server (Check 8). The three disk sizes
+    are still starting values until Check 8 gives the folder sizes. How much memory the
+    cluster's machines have free I have not seen. If it is too little, the Milvus pod stays
+    `Pending`, and the row about `Insufficient` in
+    [If something goes wrong](#if-something-goes-wrong) says what to do.
 19. **The copy of the Milvus data.** You do it yourself (C7, D7). I have not seen how, so I
     cannot say whether indexes and the loaded state come across with it.
 
@@ -2005,13 +2294,18 @@ milvus:
   port: 19530
   # Milvus answers GET /healthz here.
   healthPort: 9091
+  # Memory: the Milvus on 10.240.35.180 used 12.69 GiB with its collections
+  # loaded (docker stats, 2026-11-30). The request is what the cluster keeps
+  # free for this pod, so it is about that much. The limit is about twice
+  # that, because loading a collection and building an index need more for
+  # a while. A limit below what the loaded collections need stops Milvus.
   resources:
     requests:
       cpu: 500m
-      memory: 2Gi
+      memory: 12Gi
     limits:
       cpu: "4"
-      memory: 8Gi
+      memory: 24Gi
   # /var/lib/milvus: Milvus's own working files. Argo CD never deletes the
   # three disks of this block.
   persistence:
@@ -2045,13 +2339,15 @@ milvus:
     image: docker-remote.bart.sec.samsung.net/minio/minio
     tag: "RELEASE.2023-03-20T20-16-18Z"
     port: 9000
+    # Memory: the MinIO on 10.240.35.180 used 1.3 GiB (docker stats,
+    # 2026-11-30). Copying the data in is heavier than a normal day.
     resources:
       requests:
         cpu: 100m
-        memory: 512Mi
+        memory: 1Gi
       limits:
         cpu: "1"
-        memory: 2Gi
+        memory: 4Gi
     persistence:
       storageClass: nfs-csi
       size: 50Gi
@@ -2066,7 +2362,7 @@ milvus:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 256Mi
       limits:
         cpu: 500m
         memory: 512Mi

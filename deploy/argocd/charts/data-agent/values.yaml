@@ -72,13 +72,18 @@ milvus:
   port: 19530
   # Milvus answers GET /healthz here.
   healthPort: 9091
+  # Memory: the Milvus on 10.240.35.180 used 12.69 GiB with its collections
+  # loaded (docker stats, 2026-11-30). The request is what the cluster keeps
+  # free for this pod, so it is about that much. The limit is about twice
+  # that, because loading a collection and building an index need more for
+  # a while. A limit below what the loaded collections need stops Milvus.
   resources:
     requests:
       cpu: 500m
-      memory: 2Gi
+      memory: 12Gi
     limits:
       cpu: "4"
-      memory: 8Gi
+      memory: 24Gi
   # /var/lib/milvus: Milvus's own working files. Argo CD never deletes the
   # three disks of this block.
   persistence:
@@ -112,13 +117,15 @@ milvus:
     image: docker-remote.bart.sec.samsung.net/minio/minio
     tag: "RELEASE.2023-03-20T20-16-18Z"
     port: 9000
+    # Memory: the MinIO on 10.240.35.180 used 1.3 GiB (docker stats,
+    # 2026-11-30). Copying the data in is heavier than a normal day.
     resources:
       requests:
         cpu: 100m
-        memory: 512Mi
+        memory: 1Gi
       limits:
         cpu: "1"
-        memory: 2Gi
+        memory: 4Gi
     persistence:
       storageClass: nfs-csi
       size: 50Gi
@@ -133,7 +140,7 @@ milvus:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 256Mi
       limits:
         cpu: 500m
         memory: 512Mi

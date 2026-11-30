@@ -1,0 +1,38 @@
+# W49
+
+- SSO 인증 및 사용자 권한 관리 구현 완료
+  - DICE 중앙 인증 서비스 (web-auth) 기반 SSO 연동: Defect Agent와 동일한 방식 (SSO login → service JWT 발급 → Backend에서 token 검증)
+  - 최초 접속 사용자는 관리자 승인 후 사용 가능, 사용자 접속 이력 (access log) 저장
+  - Prod DICE로 배포 및 SSO login 동작 확인 완료
+    - 접속 링크: https://dice.gtrai.sec.samsung.net/data-agent
+- Backend:
+  - 인증: service JWT 검증, 사용자/관리자 관리 기능 구현 완료 (PostgreSQL 기반)
+  - Admin API Endpoints 구현 완료 (사용자 목록 조회/활성화/비활성화, 관리자 추가/삭제, 접속 이력 조회, 전체 session 목록 조회)
+  - Session 동시 실행 방지: PostgreSQL 기반 session run lock 및 run-state 조회 endpoint 구현
+  - Session title 생성/수정 endpoint 구현
+  - Agent run 로직 개선: tool 응답의 link를 수집하여 답변 내 link-id를 실제 link로 치환
+  - Agent instruction 개선 (root agent, MongoDB/Milvus sub-agent), 코드 구조 및 test refactoring
+- Frontend:
+  - SSO login 연동 (기존 Knox ID 입력 방식 제거)
+  - Admin page 구현 완료 (사용자/관리자 관리, 접속 이력, session 목록)
+  - 답변 대기 (waiting) 방식 개선: Backend의 run-state 기반으로 변경
+  - 신규 session title 자동 생성, sidebar 깜빡임 등 UI 버그 수정
+- MCP 서버:
+  - MongoDB MCP: 신규 tool 3개 추가
+    - Data drift 분석 tool (`mongodb_analyze_data_drift`): 사전 집계된 검사 통계 기반으로 class 분포, confidence 분포, threshold 등의 변화 분석 (classification 및 detection만 지원)
+    - Dataset 조회 tool 2개 (`mongodb_find_dataset_families_documents`, `mongodb_find_dataset_documents`)
+  - Milvus MCP: VFM Feature Extractor 연동 (2048차원 feature vector 기반 유사도 검색), Object Storage 및 zip 처리 로직 개선
+- VFM Feature Extractor (신규):
+  - 이미지 1장을 입력 받아 DINOv3 모델로 2048차원 feature vector를 반환하는 FastAPI service 구현 완료 (요청 시 feature map 포함)
+  - 서버 배포 완료: host: 10.240.28.235, port: 24502
+- Data Service:
+  - Feature vector 추출 pipeline 구현 완료: 검사 결과 document 조회 → Object Storage에서 이미지 다운로드 → Feature Extractor 호출 → Milvus (`VFM_{process}_{modelName}_{modelVersion}` collection)에 적재
+    - Detection은 bbox 단위 crop 이미지의 feature vector도 별도 collection (`_object`)에 적재
+  - 검사 통계 사전 집계 기능 구현 완료: 검사 결과를 model 및 기간 (hourly, shift, daily, weekly) 단위로 집계하여 `inspectionStatistics` collection에 저장 (data drift 분석 tool의 입력)
+  - Milvus collection 복사 tool 구현 완료: 서버 간 collection을 동일하게 복사 및 검증 (Kubernetes 이전 시 사용 예정)
+- Data Agent에 Drift Detection (on-demand) 및 데이터셋 현황 조회 workflow 추가
+- Kubernetes 배포 준비 중 (Argo CD 기반, DICE cluster)
+  - Helm chart 작성 완료: Backend, Frontend, MongoDB MCP, Milvus MCP, PostgreSQL, Milvus (Attu 포함)
+  - Stage/Production 환경별 설정 및 Argo CD Application 작성 완료, 배포 guide 문서 작성
+  - 사전 점검 진행 중 (image registry login, storage class, 외부 서비스 port 접근 등)
+  - Stage 배포 후 Production 배포 예정

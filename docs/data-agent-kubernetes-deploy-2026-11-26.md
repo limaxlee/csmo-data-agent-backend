@@ -32,8 +32,12 @@ Updated 2026-11-30, after your second round of checks.
   agent.
 - A5 is checked against the frontend `Dockerfile` and run script you showed me. Both fit,
   and nothing in them has to change. A5 got one more piece, a look into the built image.
+- The database password is the simple word `cosmoData`, on stage and in production. You
+  decided that on 2026-11-30: you wanted no password at all, or this word. C1 and D1 have it
+  filled in, and Decisions, point 5 says what it means.
 
-No secret values are written here. Where a key or password is needed, the text says where to
+No secret values are written here, with one exception: the database password `cosmoData`,
+which you chose to be a simple word. Where another key or password is needed, the text says where to
 copy it from.
 
 ## Contents
@@ -215,7 +219,7 @@ not copy that, because the defect agent's way is simpler and closer to what the 
 | Postgres (chats, accounts, admins) | `10.240.35.180:5432`, database `cosmoData` | Pod `data-agent-postgres` in the cluster, with its own disk. New and empty. The one on the server is not used any more |
 | Milvus, with etcd and MinIO | Three containers on `10.240.35.180`, port 19530 | Pods `data-agent-milvus`, `data-agent-milvus-etcd` and `data-agent-milvus-minio` in the cluster, each with its own disk. New and empty, then filled with a copy of the server's data. The one on the server is not used any more |
 | Attu | Container on the server, `http://10.240.35.180:25110` | Pod `data-agent-attu` in the cluster, `http://<IP of a node>:30110` |
-| pgAdmin on your PC | Connects to `10.240.35.180:5432` | Connects to `<IP of a node>:30432`, and is asked for a password |
+| pgAdmin on your PC | Connects to `10.240.35.180:5432` | Connects to `<IP of a node>:30432`, and is asked for the password `cosmoData` |
 | MongoDB | `dev.gtrai.sec.samsung.net:27017` | Unchanged |
 | Feature extractor | `10.240.28.235:24502` | Unchanged |
 | Object storage | Bucket `cosmo-storage` | Unchanged |
@@ -272,7 +276,7 @@ addition, a door from outside.
 | Door for pgAdmin | `<IP of a node>:31432` | `<IP of a node>:30432` |
 | Door for Attu | `http://<IP of a node>:31110` | `http://<IP of a node>:30110` |
 | Door for Milvus itself | Host `<IP of a node>`, port `31530`, database `cosmoData`, no user and no password | Host `<IP of a node>`, port `30530`, database `cosmoData`, no user and no password |
-| Database password | Invented by you in C1 | Invented by you in D1, a different one |
+| Database password | `cosmoData` | `cosmoData`, the same |
 | Forwarding rule (`VirtualService`) | `data-agent-stage` | `data-agent` |
 | Signing secret is copied from | Secret `dice-stage-runtime`, key `service-jwt` | Secret `dice-runtime`, key `service-jwt` |
 | Login | The stand-in login of stage DICE: you type a login ID, without a password. Stage has no SSO | Samsung SSO, as today |
@@ -350,9 +354,20 @@ You asked for one way, not a list of options. These are the choices built into t
      The backend runs on that version today, and copying data into an older version than it
      came from is not supported. The version has to be right before the first start: changing
      it later means moving the data.
-   - **It has a password**, which you invent and put into the Secret. The backend could not
-     send a database password before. I added that setting on 2026-11-26
-     (`POSTGRESQL_DB_PASSWORD`, in `common/config.py` and
+   - **It has a password, and the password is the simple word `cosmoData`**, the same on
+     stage and in production. You decided that on 2026-11-30: you wanted no password at
+     all, or this word. I took the word, for two reasons. The chart and the Postgres image
+     both expect a password, so a word needs no change anywhere, while "no password" needs
+     changes in the chart. And a word still stops a program that tries the door without
+     knowing anything.
+   - **What a simple word does not do.** It does not stop a person. Everyone who reads this
+     guide, or who guesses the name of your other databases, knows it. With the door for
+     pgAdmin open, such a person can read and change the chats and can make themselves an
+     admin. The backend on the server connects to its Postgres without any password today,
+     so this is not weaker than what you have. Two ways to tighten it later are in
+     [What is still open](#what-is-still-open-after-this), item 14.
+   - **The backend sends the password.** It could not send one before. I added that setting
+     on 2026-11-26 (`POSTGRESQL_DB_PASSWORD`, in `common/config.py` and
      `data_agent/infra/postgresql_client.py`). Without a password setting nothing changes for
      the containers on the server.
    - **It is one pod, with no copy and no backup.** If the machine it runs on fails, the data
@@ -421,7 +436,8 @@ You asked for one way, not a list of options. These are the choices built into t
     - The numbers are fixed, so that the addresses never change: 31432, 31110 and 31530 on
       stage, 30432, 30110 and 30530 in production.
     - **What a door exposes.** Everyone in the company network who knows the address can use
-      it. Postgres asks for its password. Attu and Milvus ask for nothing, so whoever reaches
+      it. Postgres asks for its password, and that is the simple word `cosmoData` (point 5),
+      so it protects little. Attu and Milvus ask for nothing, so whoever reaches
       them can read and delete vectors. This is how it is on the server today, where ports
       25110 and 19530 are open. It is not something new. A door is one line in the values
       file, and the number 0 closes it.
@@ -596,7 +612,7 @@ Backend `config.yaml`:
 | `title_model_openapi.pass_key` | Secret | `title-model-pass-key` |
 | `mongodb_mcp.host`, `.port` | Nowhere. The chart points the backend at the MCP pods | |
 | `milvus_mcp.host`, `.port` | Nowhere. Same | |
-| `postgresql_db.*` | Nowhere. The chart points the backend at the Postgres pod of the same environment | The password is new: you invent it in C1 and D1 |
+| `postgresql_db.*` | Nowhere. The chart points the backend at the Postgres pod of the same environment | The password is new: the word `cosmoData`, put into the Secret in C1 and D1 |
 | `object_storage.bucket`, `.endpoint` | Values file, `backend.env` and `milvusMcp.env` | `OBJECT_STORAGE_BUCKET`, `OBJECT_STORAGE_ENDPOINT` |
 | `object_storage.access_key` | Secret | `s3-access-key` |
 | `object_storage.secret_key` | Secret | `s3-secret-key` |
@@ -1319,25 +1335,30 @@ its Milvus.
 
 ### C1. Create the stage Secret
 
-First invent a password for the stage database. On the server, or on any Linux machine:
+The database password is already decided: the word `cosmoData` (Decisions, point 5). It is
+filled in below, in the line `postgres-password`. There is nothing to invent and nothing to
+run for it.
 
-```bash
-openssl rand -hex 24
-```
+What happens with it:
 
-It prints 48 random characters. That is the password. Postgres takes it when it starts for
-the first time, and the backend reads it from the same Secret. You type it once more, into
-pgAdmin (C6). You do not have to keep it anywhere: the Secret shows it again whenever you
-press the eye symbol.
+- Postgres takes it as its password when it starts for the first time (C3).
+- The backend reads it from the Secret by itself. You do not set it anywhere else.
+- You type it once more, into pgAdmin (C6).
+
+`cosmoData` is only the password here. The database itself is called `data_agent` in the
+cluster, and the user is `postgres`.
+
+The other seven values are real keys. They exist already, and the table below says where to
+copy each one from.
 
 In the Kubernetes Dashboard:
 
 1. Set the namespace selector at the top to `dice-stage`.
 2. Press the `+` button at the top right ("Create new resource"), tab "Create from input".
-3. Paste the text below, replace the eight `PASTE...` parts, and press "Upload".
+3. Paste the text below, replace the seven `PASTE...` parts, and press "Upload".
 
-Type the real values only into this box in the browser. Do not save the filled-in text in a
-file inside a Git folder.
+Type the seven real values only into this box in the browser. Do not save the filled-in text
+in a file inside a Git folder.
 
 ```yaml
 apiVersion: v1
@@ -1347,7 +1368,7 @@ metadata:
   namespace: dice-stage
 type: Opaque
 stringData:
-  postgres-password: "PASTE_NEW_DATABASE_PASSWORD"
+  postgres-password: "cosmoData"
   service-jwt-secret: "PASTE_STAGE_SIGNING_SECRET"
   s3-access-key: "PASTE_OBJECT_STORAGE_ACCESS_KEY"
   s3-secret-key: "PASTE_OBJECT_STORAGE_SECRET_KEY"
@@ -1361,7 +1382,7 @@ Where each value comes from:
 
 | Line | Copy it from |
 |---|---|
-| `postgres-password` | The password you just invented |
+| `postgres-password` | Nowhere. It is already filled in: `cosmoData` |
 | `service-jwt-secret` | Dashboard, namespace `dice-stage`, "Secrets", `dice-stage-runtime`, key `service-jwt`. Press the eye symbol to see the plain text. In your notes it is `DEPLOY.md`, section "3d. dice-stage-runtime". It is a long random text of 64 characters |
 | `s3-access-key`, `s3-secret-key` | The backend `config.yaml` from Check 6: `object_storage.access_key` and `object_storage.secret_key` |
 | `root-model-client-key`, `root-model-pass-key` | Same file: `root_model_openapi.client_key` and `.pass_key` |
@@ -1565,7 +1586,7 @@ itself runs inside the cluster. Do not replace it with the node's IP.
 | Connection | Port | `31432` |
 | Connection | Maintenance database | `data_agent` |
 | Connection | Username | `postgres` |
-| Connection | Password | The entry `postgres-password` of the Secret `data-agent-stage-secrets`. Dashboard, namespace `dice-stage`, "Secrets", the eye symbol |
+| Connection | Password | `cosmoData` |
 
 Press "Save".
 
@@ -1664,13 +1685,11 @@ that is being written at that moment is cut.
 
 ### D1. Create the production Secret
 
-Invent a second password, for the production database. Do not reuse the stage one.
+The production database gets the same password as stage, the word `cosmoData`. It is filled
+in below. There is nothing to invent.
 
-```bash
-openssl rand -hex 24
-```
-
-Kubernetes Dashboard, namespace selector on `dice`, `+`, "Create from input":
+Kubernetes Dashboard, namespace selector on `dice`, `+`, "Create from input". Replace the
+seven `PASTE...` parts:
 
 ```yaml
 apiVersion: v1
@@ -1680,7 +1699,7 @@ metadata:
   namespace: dice
 type: Opaque
 stringData:
-  postgres-password: "PASTE_NEW_DATABASE_PASSWORD"
+  postgres-password: "cosmoData"
   service-jwt-secret: "PASTE_PRODUCTION_SIGNING_SECRET"
   s3-access-key: "PASTE_OBJECT_STORAGE_ACCESS_KEY"
   s3-secret-key: "PASTE_OBJECT_STORAGE_SECRET_KEY"
@@ -1690,11 +1709,10 @@ stringData:
   title-model-pass-key: "PASTE_TITLE_MODEL_PASS_KEY"
 ```
 
-Six values are the same as in C1. Two differ:
+Seven values are the same as in C1, the database password among them. One differs:
 
 | Line | Copy it from |
 |---|---|
-| `postgres-password` | The second password you just invented |
 | `service-jwt-secret` | The backend `config.yaml` on the server, `auth.service_jwt_secret`. It is the same text as key `service-jwt` of Secret `dice-runtime` in namespace `dice`: the short phrase of 22 characters |
 
 **You should see:** `data-agent-prod-secrets` in the Secrets of `dice`, with eight entries.
@@ -1803,14 +1821,14 @@ Test-NetConnection NODE-IP -Port 30530
 | What | Address | Notes |
 |---|---|---|
 | Attu | `http://NODE-IP:30110` | The form already contains `data-agent-milvus:19530`. Press "Connect". You see one empty database, `default` |
-| pgAdmin | Host `NODE-IP`, port `30432`, database `data_agent`, user `postgres` | The password is the entry `postgres-password` of the Secret `data-agent-prod-secrets` in namespace `dice`. Name the entry `data-agent production` |
+| pgAdmin | Host `NODE-IP`, port `30432`, database `data_agent`, user `postgres` | The password is `cosmoData`, as on stage. Name the entry `data-agent production` |
 
 **You should see:** three times `True`, Attu connected to an empty Milvus, and in pgAdmin the
 table `user_admins` with your row from D5.
 
-Stage and production look the same in Attu and in pgAdmin. The port number tells them apart:
-it starts with 31 on stage and with 30 in production. Look at it before you change or delete
-anything.
+Stage and production look the same in Attu and in pgAdmin, and the database password is the
+same too. Only the port number tells them apart: it starts with 31 on stage and with 30 in
+production. Look at it before you change or delete anything.
 
 ### D7. Copy the data into the production Milvus
 
@@ -2044,7 +2062,7 @@ does not start. The tab `LOGS` says what the program itself complained about.
 | Sync fails: a door number `is not in the valid range` | This cluster allows other door numbers than usual | The message names the allowed range. Choose three numbers inside it |
 | Door: `Test-NetConnection` says `False`, although the pod is green | The network between your PC and the cluster's machines does not let that number through, or the IP is not a node's | Try the IP of another node. If every node answers `False`, tell me. Attu and pgAdmin then need another way in. Nothing else is affected |
 | Door: `True`, but Attu does not load, or pgAdmin waits and gives up | Something between the door and the pod refuses the visit | Tell me what the browser or pgAdmin says, and whether that pod shows `1/1` or `2/2` |
-| pgAdmin: `password authentication failed for user "postgres"` | Not the password this database was started with | Copy `postgres-password` again from the Secret of the same environment. Stage and production have different passwords |
+| pgAdmin: `password authentication failed for user "postgres"` | Not the password this database was started with | The password is `cosmoData`, with a capital D and without a space. If that is refused, look at the entry `postgres-password` of the Secret of that environment (the eye symbol). The database has what was in that line at its first start |
 | The pod under `data-agent-milvus-etcd`: `ImagePullBackOff` | Its image comes from `quay-docker-remote.bart.sec.samsung.net`. This cluster has not downloaded from that address before | Copy the image into your own registry. On the server: `sudo docker tag quay-docker-remote.bart.sec.samsung.net/coreos/etcd:v3.5.5 dice-docker-local.bart.sec.samsung.net/coreos-etcd:v3.5.5`, then `sudo docker push dice-docker-local.bart.sec.samsung.net/coreos-etcd:v3.5.5`. In the values file, add under `milvus:` the line `etcd:` and below it `image: dice-docker-local.bart.sec.samsung.net/coreos-etcd`. The same way out works for the Milvus, MinIO and Attu images |
 | Milvus pod still restarts after ten minutes | It cannot reach etcd or MinIO, or it has too little memory | Look at the pods `data-agent-milvus-etcd` and `data-agent-milvus-minio` first. If both are green, send me the last lines of the Milvus log. If the pod's last state is `OOMKilled`, raise `milvus.resources.limits.memory` in the values file |
 | etcd or MinIO pod: `CrashLoopBackOff`, the log mentions `permission` or the data folder | The disk does not let the program set up its folder | Send me the log lines. Nothing is lost, nothing was stored yet |
@@ -2194,6 +2212,14 @@ What I did check on this PC:
     the IP of another node works the same way.
 13. **The copy of the Milvus data is yours.** This guide gives the address to copy to and
     what has to be there afterwards, not the way to copy.
+14. **The database password is a simple word.** `cosmoData` is written in this guide and is
+    easy to guess. As long as the door for pgAdmin is open, everyone in the company network
+    can get into the stage database and into the production database. Two ways to tighten
+    it, each on its own or both together:
+    - Close the door while you do not use pgAdmin. It is one line, see "Closing or moving a
+      door". The programs in the cluster are not affected, because they do not use the door.
+    - Change to a long random password. It is three steps, see "A changed database
+      password". `openssl rand -hex 24` on the server prints such a password.
 
 ---
 

@@ -36,6 +36,32 @@ Updated 2026-11-30, after your second round of checks.
   decided that on 2026-11-30: you wanted no password at all, or this word. C1 and D1 have it
   filled in, and Decisions, point 5 says what it means.
 
+Updated 2026-12-02, after your first deployment to stage.
+
+- The MinIO image is a different one. The server's `minio/minio:RELEASE.2023-03-20T20-16-18Z`
+  cannot be downloaded any more, because MinIO took its own images off Docker Hub. You
+  changed it to `scnd/minio-mirror:RELEASE.2025-09-07T16-13-09Z`, and stage runs with it.
+  Decisions, point 10 says what this image is and what I checked.
+- The four images are built and pushed. You showed me the four pushes on 2026-12-02, and
+  every one ended with `digest: sha256:` and the `pushed` line. The tags are in A6. That
+  also settles the open half of Check 1: your account may write to the registry.
+- You showed me the whole folder `deploy/argocd/` of the company repo on 2026-12-02. Without
+  the comments, which your copy does not have, it is line for line the same as the folder
+  on this PC, with one exception. The `values.yaml` you showed still has the two old MinIO
+  lines (`minio/minio` and `RELEASE.2023-03-20T20-16-18Z`). On branch `master` they have to
+  be the two new lines before the next Sync.
+- The owner of the company repo is `GT8-AutomationVision`. The two Application files and
+  this guide have the full address now, and `YOUR-ORG` is gone. The production file has the
+  four tags already (D2 done early).
+- The Postgres database in the cluster is called `cosmoData` now, the name the backend uses
+  on the server. You asked for that on 2026-12-02. The chart and every command in this guide
+  say `cosmoData`. Production needs nothing more. Stage has a database with the old name
+  `data_agent` already, so it needs one rename by hand:
+  [Renaming the stage database to cosmoData](#renaming-the-stage-database-to-cosmodata-one-time).
+- The Milvus database name was `cosmoData` from the start: the line `MILVUS_DB_NAME` in
+  both values files. What a new Milvus does not have is the database itself. It is created
+  in C7 (stage) and D7 (production).
+
 No secret values are written here, with one exception: the database password `cosmoData`,
 which you chose to be a simple word. Where another key or password is needed, the text says where to
 copy it from.
@@ -271,7 +297,7 @@ addition, a door from outside.
 | Argo CD Application | `data-agent-stage` | `data-agent-prod` |
 | Values file | `deploy/argocd/environments/stage/data-agent.yaml` | `deploy/argocd/environments/production/data-agent.yaml` |
 | Secret (made by hand) | `data-agent-stage-secrets` | `data-agent-prod-secrets` |
-| Postgres | Pod `data-agent-postgres` in `dice-stage`, database `data_agent`, new and empty | Pod `data-agent-postgres` in `dice`, database `data_agent`, new and empty |
+| Postgres | Pod `data-agent-postgres` in `dice-stage`, database `cosmoData`, new and empty | Pod `data-agent-postgres` in `dice`, database `cosmoData`, new and empty |
 | Milvus | Pod `data-agent-milvus` in `dice-stage`. New and empty, then a copy of the server's data (C7) | Pod `data-agent-milvus` in `dice`. New and empty, then a copy of the server's data (D7) |
 | Door for pgAdmin | `<IP of a node>:31432` | `<IP of a node>:30432` |
 | Door for Attu | `http://<IP of a node>:31110` | `http://<IP of a node>:30110` |
@@ -291,7 +317,7 @@ The same in both:
 | Argo CD project | `dice` |
 | Registry | `dice-docker-local.bart.sec.samsung.net` |
 | Images you build | `cosmo-data-agent-backend`, `cosmo-data-agent-frontend`, `cosmo-mongodb-mcp-server`, `cosmo-milvus-mcp-server` |
-| Images that are not yours | `postgres:17-alpine`, `milvusdb/milvus:v2.4.5`, `minio/minio:RELEASE.2023-03-20T20-16-18Z` and `zilliz/attu:v2.6.1` from `docker-remote.bart.sec.samsung.net`, and `coreos/etcd:v3.5.5` from `quay-docker-remote.bart.sec.samsung.net`. The last four are exactly what the server runs. Nothing to build |
+| Images that are not yours | `postgres:17-alpine`, `milvusdb/milvus:v2.4.5`, `scnd/minio-mirror:RELEASE.2025-09-07T16-13-09Z` and `zilliz/attu:v2.6.1` from `docker-remote.bart.sec.samsung.net`, and `coreos/etcd:v3.5.5` from `quay-docker-remote.bart.sec.samsung.net`. Milvus, Attu and etcd are exactly what the server runs. MinIO is newer than the server's (Decisions, point 10). Nothing to build |
 | Objects the chart creates | Nine Deployments: `data-agent-backend`, `data-agent-frontend`, `data-agent-mongodb-mcp`, `data-agent-milvus-mcp`, `data-agent-postgres`, `data-agent-milvus`, `data-agent-milvus-etcd`, `data-agent-milvus-minio`, `data-agent-attu`. Eight internal Services with the same names (all but Attu). Three doors: `data-agent-postgres-external`, `data-agent-attu-external`, `data-agent-milvus-external`. Four disk claims: `data-agent-postgres-data`, `data-agent-milvus-data`, `data-agent-milvus-etcd-data`, `data-agent-milvus-minio-data`. One `VirtualService` |
 | IP of a node (`NODE-IP`) | Kubernetes Dashboard, namespace `dice`, "Pods", a pod whose name starts with `defect-studio`, the link in its line "Node", then the line "InternalIP". Any node will do, for every door. You write one down in Check 8, step 2 |
 
@@ -407,6 +433,18 @@ You asked for one way, not a list of options. These are the choices built into t
     server: Milvus `v2.4.5` in its "standalone" form, etcd `v3.5.5`, MinIO, and Attu `v2.6.1`,
     with the settings of Milvus's own docker-compose file. I kept the versions and the layout
     on purpose. It is the combination your data was written with.
+    - **MinIO is the one part in another version.** The server runs
+      `minio/minio:RELEASE.2023-03-20T20-16-18Z`. MinIO took its own images off Docker Hub,
+      so the cluster could not download that one, and the Sync failed. On 2026-12-02 you
+      changed it to `scnd/minio-mirror:RELEASE.2025-09-07T16-13-09Z`. That is a copy of the
+      last image MinIO published, kept by another Docker Hub account that has nothing to do
+      with MinIO. I compared it on 2026-12-02 with three more copies of the same release kept
+      by accounts that have nothing to do with each other. One of them was made two weeks
+      after the release. All four have the same content, byte for byte. I could not compare
+      it with MinIO's own image, because MinIO's registries refuse the download.
+      Milvus speaks to MinIO the same way in both versions. A newer MinIO reads a disk that
+      an older one wrote, not the other way round: once the MinIO disk holds data, do not go
+      back to an older MinIO image.
     - **A new Milvus is empty.** You decided on 2026-11-29 that the data is copied from the
       server, and that you do the copy yourself, outside this guide. C7 (stage) and D7
       (production) give the address to copy to, and say what has to be there afterwards. The
@@ -475,7 +513,7 @@ the three folder sizes of Check 8.
 
 | Check | Result |
 |---|---|
-| 1. Registry | Passed on 2026-11-30: `Login Succeeded`, with the user `m.alenova` and a key as the password. The server remembers the login, so the pushes of Part A do not ask again. Whether the account may write shows at the first push (A2) |
+| 1. Registry | Passed on 2026-11-30: `Login Succeeded`, with the user `m.alenova` and a key as the password. The server remembers the login, so the pushes of Part A do not ask again. The account may write as well: all four pushes of 2026-12-02 went through |
 | 2. Branch and Argo CD | Passed. The branch is `master`, not `main`. This guide and the two Application files say `master` now |
 | 3. `/data-agent` free on stage | Passed |
 | 4. Stage login | Steps 1 and 2 passed. Step 3 is open: the form has to be sent with its button |
@@ -1154,12 +1192,14 @@ sudo docker push $REG/cosmo-data-agent-frontend:$TAG && echo "pushed, frontend t
 
 You now have four tags. They can differ from each other, because each repo has its own commit.
 
-| Image | Tag (fill in) |
+| Image | Tag |
 |---|---|
-| `cosmo-data-agent-backend` | |
-| `cosmo-data-agent-frontend` | |
-| `cosmo-mongodb-mcp-server` | |
-| `cosmo-milvus-mcp-server` | |
+| `cosmo-data-agent-backend` | `2026.12.02-381ad3b` |
+| `cosmo-data-agent-frontend` | `2026.12.02-2fa7b86` |
+| `cosmo-mongodb-mcp-server` | `2026.12.02-eb4632d` |
+| `cosmo-milvus-mcp-server` | `2026.12.02-6e0f676` |
+
+These are the tags of your pushes of 2026-12-02. After a new build, write the new tag here.
 
 One rule: a tag is never reused for other content. A new commit gives a new tag by itself. That
 is what makes "go back to the previous version" reliable.
@@ -1190,18 +1230,12 @@ deploy use this.
 
 In the folder `deploy/argocd/`:
 
-1. **The repo address.** In `deploy/argocd/applications/data-agent-stage.yaml` and
-   `deploy/argocd/applications/data-agent-prod.yaml`, replace `YOUR-ORG` in the `repoURL` line
-   with the owner of the backend repo on the company GitHub. The line then holds the address
-   `https://github.sec.samsung.net/<owner>/cosmo-data-agent-backend.git`. **Write that address
-   down.** It is needed again in B3 and B4, and has to be spelled exactly the same there.
-
-   Where to read the owner: open the repo `cosmo-data-agent-backend` on the company GitHub
-   and look at the address bar. It has the form
-   `https://github.sec.samsung.net/SOMETHING/cosmo-data-agent-backend`, and `SOMETHING` is the
-   owner. For the defect agent's repo, for example, it is `GT8-AutomationVision`. The green
-   "Code" button on that page, tab "HTTPS", shows the complete address ending in `.git`,
-   ready to copy.
+1. **The repo address.** Done. The owner of the backend repo on the company GitHub is
+   `GT8-AutomationVision`, the same as for the defect agent's repo. The `repoURL` line of
+   `deploy/argocd/applications/data-agent-stage.yaml` and
+   `deploy/argocd/applications/data-agent-prod.yaml` holds the address
+   `https://github.sec.samsung.net/GT8-AutomationVision/cosmo-data-agent-backend.git`. It is
+   needed again in B3 and B4, and has to be spelled exactly the same there.
 2. **The four tags.** In `deploy/argocd/environments/stage/data-agent.yaml`, put the tags from
    A6 into the four lines that say `tag: ""`. Keep the quotes: `tag: "2026.11.26-7561e6b"`.
    Each tag belongs to its own block: `backend:`, `frontend:`, `mongodbMcp:`, `milvusMcp:`.
@@ -1209,8 +1243,10 @@ In the folder `deploy/argocd/`:
    `deploy/argocd/environments/`, so that production is not forgotten. Keep every value in
    quotes, also numbers: `POSTGRESQL_DB_PORT: "5432"`.
 
-Leave the four `tag: ""` lines of `deploy/argocd/environments/production/data-agent.yaml`
-empty for now. Production gets its tags in D2.
+The plan was to leave the four `tag: ""` lines of
+`deploy/argocd/environments/production/data-agent.yaml` empty until D2. On 2026-12-02 you
+filled them in already, with the same four tags as stage. That starts nothing: production
+exists only after D3, and changes only when you press Sync.
 
 ### B2. Bring the folder to branch `master`
 
@@ -1345,8 +1381,8 @@ What happens with it:
 - The backend reads it from the Secret by itself. You do not set it anywhere else.
 - You type it once more, into pgAdmin (C6).
 
-`cosmoData` is only the password here. The database itself is called `data_agent` in the
-cluster, and the user is `postgres`.
+The database in the cluster is called `cosmoData` too, the same name as on the server. You
+decided that on 2026-12-02. The user is `postgres`.
 
 The other seven values are real keys. They exist already, and the table below says where to
 copy each one from.
@@ -1419,8 +1455,7 @@ In Argo CD:
 1. Open "Applications" and press `+ NEW APP`.
 2. Press `EDIT AS YAML` at the top right.
 3. Replace everything in the box with the content of `deploy/argocd/applications/data-agent-stage.yaml`. It
-   is the text below, with your repo address from B1 in the `repoURL` line instead of
-   `YOUR-ORG`.
+   is the text below.
 4. Press `SAVE`, then `CREATE`.
 
 ```yaml
@@ -1434,7 +1469,7 @@ metadata:
 spec:
   project: dice
   source:
-    repoURL: https://github.sec.samsung.net/YOUR-ORG/cosmo-data-agent-backend.git
+    repoURL: https://github.sec.samsung.net/GT8-AutomationVision/cosmo-data-agent-backend.git
     targetRevision: master
     path: deploy/argocd/charts/data-agent
     helm:
@@ -1538,7 +1573,7 @@ Kubernetes Dashboard, namespace `dice-stage`, "Pods", click the pod whose name s
 `your.loginid`, exactly as the "Waiting for approval" screen shows it:
 
 ```sh
-psql -U postgres -d data_agent -c "INSERT INTO user_admins (user_id, added_by) VALUES ('your.loginid', 'bootstrap') ON CONFLICT (user_id) DO NOTHING; SELECT user_id, added_by FROM user_admins;"
+psql -U postgres -d cosmoData -c "INSERT INTO user_admins (user_id, added_by) VALUES ('your.loginid', 'bootstrap') ON CONFLICT (user_id) DO NOTHING; SELECT user_id, added_by FROM user_admins;"
 ```
 
 **You should see:** a small table with one row: your login ID and `bootstrap`. No password is
@@ -1584,13 +1619,13 @@ itself runs inside the cluster. Do not replace it with the node's IP.
 | General | Name | `data-agent stage` |
 | Connection | Host name/address | `NODE-IP` |
 | Connection | Port | `31432` |
-| Connection | Maintenance database | `data_agent` |
+| Connection | Maintenance database | `cosmoData` |
 | Connection | Username | `postgres` |
 | Connection | Password | `cosmoData` |
 
 Press "Save".
 
-**You should see:** the server opens. Under "Databases", `data_agent`, "Schemas", `public`,
+**You should see:** the server opens. Under "Databases", `cosmoData`, "Schemas", `public`,
 "Tables" are the tables the backend created, among them `user_admins` with your row from C5.
 
 Through this door pgAdmin has every right on the stage database. What you change or delete
@@ -1725,7 +1760,10 @@ This is a change on branch `master` (the rule at the start of
 [Part B](#part-b-put-the-deployment-files-on-branch-master)). On the backend repo's web page,
 select branch `master`, open `deploy/argocd/environments/production/data-agent.yaml` and press the pencil.
 
-1. Copy the four tags from `deploy/argocd/environments/stage/data-agent.yaml` into the four `tag: ""` lines.
+1. Copy the four tags from `deploy/argocd/environments/stage/data-agent.yaml` into the four `tag:` lines.
+   On 2026-12-02 the production file already had the tags of A6. Compare the four lines
+   with the stage file all the same: if the stage test led to a new build, stage has a newer
+   tag, and production has to get that one.
 2. Check that the last block still says `enabled: false` under `virtualService:`.
 
 Press "Commit changes". As the message write `data-agent: production tags, forwarding still off`.
@@ -1747,7 +1785,7 @@ metadata:
 spec:
   project: dice
   source:
-    repoURL: https://github.sec.samsung.net/YOUR-ORG/cosmo-data-agent-backend.git
+    repoURL: https://github.sec.samsung.net/GT8-AutomationVision/cosmo-data-agent-backend.git
     targetRevision: master
     path: deploy/argocd/charts/data-agent
     helm:
@@ -1801,7 +1839,7 @@ backend reaches the new database and the object storage with the production Secr
 lower case, as Samsung SSO knows it:
 
 ```sh
-psql -U postgres -d data_agent -c "INSERT INTO user_admins (user_id, added_by) VALUES ('your.loginid', 'bootstrap') ON CONFLICT (user_id) DO NOTHING; SELECT user_id, added_by FROM user_admins;"
+psql -U postgres -d cosmoData -c "INSERT INTO user_admins (user_id, added_by) VALUES ('your.loginid', 'bootstrap') ON CONFLICT (user_id) DO NOTHING; SELECT user_id, added_by FROM user_admins;"
 ```
 
 **You should see:** a small table with one row: your login ID and `bootstrap`.
@@ -1821,7 +1859,7 @@ Test-NetConnection NODE-IP -Port 30530
 | What | Address | Notes |
 |---|---|---|
 | Attu | `http://NODE-IP:30110` | The form already contains `data-agent-milvus:19530`. Press "Connect". You see one empty database, `default` |
-| pgAdmin | Host `NODE-IP`, port `30432`, database `data_agent`, user `postgres` | The password is `cosmoData`, as on stage. Name the entry `data-agent production` |
+| pgAdmin | Host `NODE-IP`, port `30432`, database `cosmoData`, user `postgres` | The password is `cosmoData`, as on stage. Name the entry `data-agent production` |
 
 **You should see:** three times `True`, Attu connected to an empty Milvus, and in pgAdmin the
 table `user_admins` with your row from D5.
@@ -1865,6 +1903,18 @@ Two things about time:
 
 Do this only after D7. Attu of production has to show the copied collections.
 
+**Do not delete the old rule first.** The `VirtualService` `data-agent` and the
+`ServiceEntry` `data-agent-server` that you made by hand in namespace `dice` stay where they
+are until this step, and through it.
+
+- The `VirtualService` is what sends people to the server `10.240.35.180` today. Without it
+  the address answers "404" until the switch is done.
+- The rule in the chart has the same name, `data-agent`, on purpose. Step 4 below writes the
+  new rule over the old one. One moment people are sent to the server, the next to the
+  cluster. There is no moment with two rules or with none.
+- The `ServiceEntry` only gives the server a name inside the cluster. It forwards nothing by
+  itself, the chart does not touch it, and going back needs it. It is deleted in D10.
+
 1. On branch `master`, in `deploy/argocd/environments/production/data-agent.yaml`, change the one line under
    `virtualService:` from `enabled: false` to `enabled: true`. Do it on the repo's web page
    with the pencil, as in D2. As the commit message write
@@ -1878,6 +1928,9 @@ Do this only after D7. Attu of production has to show the copied collections.
    destination `data-agent-frontend.dice.svc.cluster.local` on the other. Lines with labels
    that Argo CD adds for itself may differ too. That is normal. If the two sides differ in the
    host name `dice.gtrai.sec.samsung.net` or in the path `/data-agent`, stop and tell me.
+   Stop as well if there is no old side at all and the `VirtualService` is marked `Missing`.
+   The rule made by hand then has another name than `data-agent`, and a Sync would put a
+   second rule for the same path beside it.
 4. Press `SYNC`, then `SYNCHRONIZE`.
 
 From this second, `https://dice.gtrai.sec.samsung.net/data-agent` is served by the cluster.
@@ -1944,7 +1997,11 @@ rule and the easiest way (the pencil on the repo's web page) are at the start of
 
 ### A new version of one program
 
-1. Build and push that image (the matching step of Part A). You get a new tag.
+1. Bring the new code to the server: commit it, push it to the company repo the way you
+   normally do, and run `git pull` in that program's code folder on the server. Then build
+   and push that image with the matching step of Part A: A2 for the backend, A3 for the
+   MongoDB MCP server, A4 for the Milvus MCP server, A5 for the frontend. You get a new tag.
+   Write it into the table of A6.
 2. On branch `master`, put the tag into `deploy/argocd/environments/stage/data-agent.yaml`.
 3. Argo CD, `data-agent-stage`: `REFRESH`, look at `DIFF` (only the image line should differ),
    `SYNC`.
@@ -1971,6 +2028,60 @@ the pods that use it: in Argo CD, three dots on the Deployment, "Restart". The b
 Milvus MCP server read these keys. A pod reads the Secret only when it starts, so without the
 restart nothing changes.
 
+### Renaming the stage database to cosmoData (one time)
+
+You decided on 2026-12-02 that the Postgres database in the cluster has the same name as on
+the server: `cosmoData`. Until then the chart said `data_agent`.
+
+**Production needs nothing by hand.** Its Postgres has not started yet. At its first start
+it creates the database under the name that is in the chart.
+
+**Stage needs one step by hand.** Its Postgres started on 2026-12-02 and created
+`data_agent`. The name in the chart counts only at the first start on an empty disk, so a
+Sync alone does not rename a database that exists. Without the rename the backend asks for
+`cosmoData`, does not find it, and does not start.
+
+Three steps, without a long pause in between. Stage does not answer while they run.
+
+1. **The chart.** On branch `master`, in `deploy/argocd/charts/data-agent/values.yaml`,
+   under `postgres:`, change the line `database: data_agent` to `database: cosmoData`. Keep
+   the two spaces in front. Press "Commit changes". Do not press Sync yet.
+2. **The rename.** Kubernetes Dashboard, namespace `dice-stage`, "Pods", the pod whose name
+   starts with `data-agent-postgres`, "Exec into pod", container `postgres`. Type this as
+   one line:
+
+   ```sh
+   psql -U postgres -d postgres -c 'ALTER DATABASE data_agent ALLOW_CONNECTIONS false' -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'data_agent'" -c 'ALTER DATABASE data_agent RENAME TO "cosmoData"' -c 'ALTER DATABASE "cosmoData" ALLOW_CONNECTIONS true'
+   ```
+
+   What it does, in this order: it closes the database for new visitors, ends the
+   connections that are open (the backend's, and pgAdmin's if it is open), renames the
+   database, and opens it again. The tables and their rows stay, your admin row among them.
+
+   **You should see** four answers: `ALTER DATABASE`, a small table with one `t` for every
+   connection that was ended, `ALTER DATABASE`, and `ALTER DATABASE` again.
+
+   The double quotes around `cosmoData` matter. Without them Postgres writes the name in
+   small letters, `cosmodata`, and the backend does not find it.
+3. **Sync.** Argo CD, application `data-agent-stage`, `SYNC`. The Postgres pod and the
+   backend pod are started again. The disk stays.
+
+**You should see:** all pods green again after a minute or two, the data agent opens in the
+browser, and you are still admin.
+
+Two things afterwards:
+
+- **pgAdmin.** The entry `data-agent stage` still asks for `data_agent` and cannot connect.
+  Right-click it, "Disconnect from server" if that is offered, then "Properties...", tab
+  "Connection", and write `cosmoData` into "Maintenance database".
+- **If you pressed Sync before the rename:** nothing is lost. The backend pod does not get
+  green until step 2 is done. Do step 2, and the backend starts by itself at its next try.
+
+I tried the command of step 2 on 2026-12-02 on a Postgres on this PC (version 16, the
+cluster has 17), with a connection open on the database. The rename went through, the name
+kept its capital D, and the rows were still there. Typing it a second time does no harm: it
+answers that `data_agent` does not exist.
+
 ### A changed database password
 
 The database keeps its password inside its own data, so there are two places to change, in
@@ -1980,7 +2091,7 @@ this order and without a pause in between:
    contains no single quote:
 
    ```sh
-   psql -U postgres -d data_agent -c "ALTER USER postgres PASSWORD 'the-new-password';"
+   psql -U postgres -d cosmoData -c "ALTER USER postgres PASSWORD 'the-new-password';"
    ```
 
    **You should see:** `ALTER ROLE`.
@@ -2083,7 +2194,8 @@ points are conclusions from your files, not observations.
    25 for stage and 24 for production. Argo CD uses real Helm in C2, before anything is
    created.
 2. **Your right to push to the registry** (Check 1). The login works since 2026-11-30. A
-   login proves the account, not the right to write. The first push (A2) shows that. The
+   login proves the account, not the right to write. The four pushes of 2026-12-02 went
+   through, so you have that right too. The
    branch and Argo CD's settings you have checked (Check 2): the company's backend repo has
    no `main`, its branch is `master`, and you can change both.
 3. **Project `dice`.** That it allows the two namespaces I conclude from `defect-stage` and
@@ -2288,7 +2400,12 @@ postgres:
   # created, with the password from the Secret, when Postgres starts on an
   # empty disk. Changing these lines later does not change an existing
   # database.
-  database: data_agent
+  #
+  # cosmoData is the name the backend uses on the server too (config.yaml,
+  # postgresql_db.name). Until 2026-12-02 this line said data_agent. A
+  # database that was started under the old name is renamed by hand, once.
+  # The guide says how.
+  database: cosmoData
   user: postgres
   resources:
     requests:
@@ -2305,9 +2422,10 @@ postgres:
       - ReadWriteOnce
 
 # The data agent's own Milvus, with the etcd and the MinIO it needs, and the
-# Attu web page. One set per environment. These are the same four images, in
-# the same versions, that run on the server 10.240.35.180 today (docker ps
-# there: milvus-standalone, milvus-etcd, milvus-minio, attu).
+# Attu web page. One set per environment. These are the same four programs
+# that run on the server 10.240.35.180 today (docker ps there:
+# milvus-standalone, milvus-etcd, milvus-minio, attu). Milvus, etcd and Attu
+# are in the same versions as there. MinIO is newer, see its block.
 #
 # A new Milvus is empty. Its data is copied in afterwards.
 #
@@ -2361,9 +2479,18 @@ milvus:
   # MinIO keeps the vectors and the index files. This is the big disk.
   # Milvus and MinIO use the user and password that are built into both
   # images, as on the server. MinIO has no door to outside the cluster.
+  #
+  # The image is not the server's minio/minio:RELEASE.2023-03-20T20-16-18Z.
+  # MinIO took its own images off Docker Hub, so that one cannot be
+  # downloaded any more. This is a copy of the last image MinIO published,
+  # kept by another Docker Hub account (changed 2026-12-02). Its content on
+  # that day: sha256:52dfd5c0bbd38d3219f2058c7af216d9f9a27a994b7b5baad09bbd38866015ff
+  #
+  # A newer MinIO reads a disk that an older one wrote, not the other way
+  # round. Do not put an older tag here once the disk holds data.
   minio:
-    image: docker-remote.bart.sec.samsung.net/minio/minio
-    tag: "RELEASE.2023-03-20T20-16-18Z"
+    image: docker-remote.bart.sec.samsung.net/scnd/minio-mirror
+    tag: "RELEASE.2025-09-07T16-13-09Z"
     port: 9000
     # Memory: the MinIO on 10.240.35.180 used 1.3 GiB (docker stats,
     # 2026-11-30). Copying the data in is heavier than a normal day.
@@ -3865,8 +3992,8 @@ metadata:
 spec:
   project: dice
   source:
-    # The backend repo on the company GitHub. Replace YOUR-ORG with the owner.
-    repoURL: https://github.sec.samsung.net/YOUR-ORG/cosmo-data-agent-backend.git
+    # The backend repo on the company GitHub.
+    repoURL: https://github.sec.samsung.net/GT8-AutomationVision/cosmo-data-agent-backend.git
     # The one branch Argo CD reads. Deployment files count only on this branch.
     targetRevision: master
     path: deploy/argocd/charts/data-agent
@@ -3902,8 +4029,8 @@ metadata:
 spec:
   project: dice
   source:
-    # The backend repo on the company GitHub. Replace YOUR-ORG with the owner.
-    repoURL: https://github.sec.samsung.net/YOUR-ORG/cosmo-data-agent-backend.git
+    # The backend repo on the company GitHub.
+    repoURL: https://github.sec.samsung.net/GT8-AutomationVision/cosmo-data-agent-backend.git
     # The one branch Argo CD reads. Deployment files count only on this branch.
     targetRevision: master
     path: deploy/argocd/charts/data-agent

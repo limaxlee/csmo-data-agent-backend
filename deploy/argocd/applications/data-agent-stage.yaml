@@ -12,8 +12,8 @@ metadata:
 spec:
   project: dice
   source:
-    # The backend repo on the company GitHub. Replace YOUR-ORG with the owner.
-    repoURL: https://github.sec.samsung.net/YOUR-ORG/cosmo-data-agent-backend.git
+    # The backend repo on the company GitHub.
+    repoURL: https://github.sec.samsung.net/GT8-AutomationVision/cosmo-data-agent-backend.git
     # The one branch Argo CD reads. Deployment files count only on this branch.
     targetRevision: master
     path: deploy/argocd/charts/data-agent

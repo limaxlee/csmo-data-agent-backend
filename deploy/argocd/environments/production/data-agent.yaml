@@ -34,7 +34,7 @@ secret:
 backend:
   # Copy the four tags from the stage file (../stage/data-agent.yaml), and
   # only after that version passed the stage test.
-  tag: ""
+  tag: "2026.12.02-381ad3b"
   env:
     OBJECT_STORAGE_BUCKET: "cosmo-storage"
     OBJECT_STORAGE_ENDPOINT: "https://s3.ap-northeast-2.samsungspc.com"
@@ -46,17 +46,17 @@ backend:
     TITLE_MODEL_OPENAPI_MODEL_ID: "81"
 
 frontend:
-  tag: ""
+  tag: "2026.12.02-2fa7b86"
 
 mongodbMcp:
-  tag: ""
+  tag: "2026.12.02-eb4632d"
   env:
     MONGODB_HOST: "dev.gtrai.sec.samsung.net"
     MONGODB_PORT: "27017"
     MONGODB_DB_NAME: "cosmoData"
 
 milvusMcp:
-  tag: ""
+  tag: "2026.12.02-6e0f676"
   env:
     # No MILVUS_HOST and MILVUS_PORT: the chart sets them to the Milvus of
     # production. The database below is created when the data is copied in.

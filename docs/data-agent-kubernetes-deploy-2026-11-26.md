@@ -1825,11 +1825,17 @@ with `data-agent-frontend`, press "Exec into pod" at the top right, choose the c
 `frontend`, and type:
 
 ```sh
-wget -qO- http://localhost:13080/data-agent/backend/health
+wget -qO- http://127.0.0.1:13080/data-agent/backend/health
 ```
 
 **You should see:**
 `{"server_status":"healthy","postgresql_db_status":"healthy","object_storage_status":"healthy"}`.
+
+Type the address with the numbers `127.0.0.1`, not with the word `localhost`. Both mean "this
+same container", but inside this container `localhost` is tried in the newer address form
+(IPv6), and the frontend server listens only in the older one (IPv4). With `localhost` the
+answer is `can't connect to remote host: Connection refused`, although the pod is fine
+(seen 2026-12-03).
 
 This proves that the production frontend pod reaches the production backend pod, and that the
 backend reaches the new database and the object storage with the production Secret.
@@ -2126,6 +2132,73 @@ To remove those as well, delete them in the Kubernetes Dashboard, namespace `dic
 
 If you create the Application again without deleting the claim, stage comes back with its old
 data, and the database still has its old password. A new Secret then needs that old password.
+
+### Removing production, and the four disks that stay
+
+Argo CD, `data-agent-prod`, `DELETE`. As on stage, everything the Application created is
+removed, with four exceptions made on purpose: the chart marks the four disks so that Argo CD
+never removes them, even when the Application is deleted. The Secret `data-agent-prod-secrets`
+stays too, because you made it by hand.
+
+Before the switch (D8) nobody notices, because people still use the old server. After the
+switch, the forwarding rule belongs to this Application and is removed with it, so the data
+agent's address stops working for everybody.
+
+The Dashboard's list "Persistent Volumes" shows the disks of the whole cluster. The four appear
+there like this (asked 2026-12-03):
+
+```
+dice/data-agent-postgres-data
+dice/data-agent-milvus-data
+dice/data-agent-milvus-etcd-data
+dice/data-agent-milvus-minio-data
+```
+
+**Can they be deleted?** Yes, after one check.
+
+**Check this first.** Look in Argo CD: is the tile `data-agent-prod` there right now?
+
+- **The tile is gone:** the four are leftovers. Go on to the steps below.
+- **The tile is there** (you created the Application again and it is running): do not delete
+  them. The names are fixed, so the new Application picked up these same four disks and is
+  using them now.
+
+**What you lose.** It depends on how far production has come:
+
+| When | Postgres disk | The three Milvus disks |
+|---|---|---|
+| Before D5 | Empty tables | Empty |
+| After D5 | Empty tables and your admin row | Empty |
+| After D7 | The same | The data you copied in |
+| After the switch (D8) | Everybody's chats, accounts and approvals | The data, and everything written since |
+
+After the switch, deleting these disks deletes the production data for good, and there is no
+backup. Do it only if that is what you want.
+
+The next time you create `data-agent-prod`, four new empty disks are made. Then repeat the
+admin line of D5, and the copy of D7.
+
+**How to delete.**
+
+1. Kubernetes Dashboard, namespace selector on `dice`.
+2. Open "Persistent Volume Claims". A claim is the order for a disk. The "Persistent Volume" is
+   the disk itself.
+3. Delete the four claims whose names start with `data-agent-`. Delete them here, not in the
+   "Persistent Volumes" list.
+4. Look at "Persistent Volumes" a minute later. The four entries should be gone by themselves.
+
+If an entry is still there with status `Released`, delete it in that list. I have not seen how
+this cluster's `nfs-csi` disks are set to behave here, so this may or may not happen.
+
+**Two cautions.**
+
+- **Only the ones that start with `dice/`.** Stage has four disks with the same names, shown
+  as `dice-stage/data-agent-...`. Those hold the stage data.
+- **Keep the Secret `data-agent-prod-secrets`.** The Application needs it when you create it
+  again.
+
+**You do not have to delete them.** If you create the Application again with the disks still
+there, production simply continues with them: the same data, and the same database password.
 
 ---
 

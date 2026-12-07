@@ -2372,6 +2372,7 @@ What I did check on this PC:
    Two things need care then, because the values files are in a code repo. The step that
    writes a tag into the backend repo must not start a new backend build, and the builds of
    the other three repos need permission to write into the backend repo.
+   Written on 2026-12-07: `docs/data-agent-github-actions-2026-12-07.md`.
 6. **Splitting later.** If one of the MCP servers gets a life of its own, its part of the chart
    can move into its own repo with its own Application. Nothing in this setup prevents that.
 7. **Log files.** The Python programs write log files inside their pod. They are lost when the

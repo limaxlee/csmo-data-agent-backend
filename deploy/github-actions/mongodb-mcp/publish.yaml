@@ -1,0 +1,243 @@
+# Publish: builds the MongoDB MCP server image, pushes it to the registry, and writes
+# the new tag into the stage settings file of the data agent.
+#
+# This file belongs into the repo of the MongoDB MCP server on the company GitHub, as
+#   .github/workflows/publish.yaml
+# Guide: docs/data-agent-github-actions-2026-12-07.md
+#
+# It starts by itself when code is pushed to branch master (or main, if that
+# is what this repo calls its branch), and by hand with
+# the button "Run workflow" on the repo's "Actions" page.
+
+name: Publish
+
+on:
+  push:
+    branches:
+      - master
+      - main
+    # A push that changes only these files does not start a build.
+    paths-ignore:
+      - 'docs/**'
+      - 'tests/**'
+      - '.github/**'
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two runs of this workflow never work at the same time. The second one waits.
+concurrency:
+  group: data-agent-publish-mongodb-mcp
+  cancel-in-progress: false
+
+env:
+  REGISTRY: dice-docker-local.bart.sec.samsung.net
+  IMAGE: dice-docker-local.bart.sec.samsung.net/cosmo-mongodb-mcp-server
+  # The folder name the Dockerfile expects (COPY ./cosmo-mongodb-mcp-server ...).
+  CODE_DIR: cosmo-mongodb-mcp-server
+  # The one line of the config.yaml inside the image.
+  SERVER_PORT: "10420"
+  # The block of the settings file that gets the tag.
+  PROGRAM: mongodbMcp
+  # Where the settings files are: the backend repo, branch master.
+  DEPLOY_REPO: GT8-AutomationVision/cosmo-data-agent-backend
+  DEPLOY_BRANCH: master
+  VALUES_FILE: deploy/argocd/environments/stage/data-agent.yaml
+
+jobs:
+  publish:
+    # Only on the company GitHub. A copy of this repo on github.com has no
+    # build machines, so there the job is skipped.
+    if: github.server_url != 'https://github.com'
+    # The build machines of the company, the same ones the defect agent uses.
+    runs-on: [code-linux, code-xlarge]
+    timeout-minutes: 45
+    steps:
+      - name: Check the keys
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+          GITOPS_REPO_TOKEN: ${{ secrets.GITOPS_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for key in DOCKER_USERNAME DOCKER_PASSWORD GITOPS_REPO_TOKEN; do
+            if [ -z "${!key}" ]; then
+              echo "::error::The secret $key is missing in this repo (guide, Part E)"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Get the code
+        uses: actions/checkout@v4
+        with:
+          path: ${{ env.CODE_DIR }}
+
+      - name: Name the image
+        id: tag
+        run: |
+          set -euo pipefail
+          # The date in Korea, then the commit. The same form as the tags made by hand.
+          TAG="$(TZ=Asia/Seoul date +%Y.%m.%d)-$(git -C "$CODE_DIR" rev-parse --short=7 HEAD)"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Image: $IMAGE:$TAG"
+
+      - name: Set up the builder
+        uses: code-actions/docker-setup-buildx-action@v3
+        with:
+          name: data-agent-mongodb-mcp-${{ github.run_id }}
+          driver: docker-container
+          use: true
+
+      - name: Log in to the registry
+        uses: code-actions/docker-login-action@v1
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      # A tag is never used for other content. If this commit was built today
+      # already, the image in the registry is kept and only the tag is written.
+      - name: Look whether the registry has this tag already
+        id: registry
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$TAG" > /dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "$IMAGE:$TAG is in the registry already. It is not built again."
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "$IMAGE:$TAG is not in the registry yet. It is built now."
+          fi
+
+      # The same build folder as in Part A of the deploy guide: the code in a
+      # folder of its own, a config.yaml of one line beside it, and a list of
+      # things that stay out of the image.
+      - name: Prepare the build folder
+        if: steps.registry.outputs.found != 'true'
+        run: |
+          set -euo pipefail
+          if [ ! -f "$CODE_DIR/Dockerfile" ]; then
+            echo "::error::This repo has no Dockerfile in its top folder (guide, Check 12)"
+            exit 1
+          fi
+          echo "server_port: $SERVER_PORT" > config.yaml
+          cat > .dockerignore <<'EOF'
+          **/.git
+          **/.github
+          **/__pycache__
+          **/logs
+          **/tests
+          **/docs
+          */temp
+          */deploy
+          */config.yaml
+          */DEPLOY*
+          */ARGOCD*
+          */defect-studio-backend-service
+          */defect-studio-train-service
+          */mvp-vision-ai-platform
+          */argocd-application-repository
+          EOF
+
+      - name: Build the image
+        if: steps.registry.outputs.found != 'true'
+        uses: code-actions/docker-build-push-action@v5
+        with:
+          context: .
+          file: ${{ env.CODE_DIR }}/Dockerfile
+          # Keep the image on the build machine for now. It is pushed two steps later.
+          load: true
+          push: false
+          tags: ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
+
+      # Before the image leaves the build machine: it must hold the one-line
+      # config.yaml and nothing from the exclude list. The content of the file
+      # is never printed, in case it is the wrong one.
+      - name: Look into the image
+        if: steps.registry.outputs.found != 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          inside="$(docker run --rm "$IMAGE:$TAG" cat config.yaml)"
+          if [ "$inside" != "server_port: $SERVER_PORT" ]; then
+            echo "::error::The config.yaml inside the image is not the one-line file. The image is not pushed."
+            exit 1
+          fi
+          if docker run --rm "$IMAGE:$TAG" test -e tests; then
+            echo "::error::The folder tests is inside the image, so the exclude list was not used. The image is not pushed."
+            exit 1
+          fi
+          echo "config.yaml has its one line, and the exclude list was used."
+
+      - name: Push the image
+        if: steps.registry.outputs.found != 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          docker push "$IMAGE:$TAG"
+
+      - name: Write the tag into the stage settings
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          GITOPS_REPO_TOKEN: ${{ secrets.GITOPS_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/deploy-repo"
+          rm -rf "$work"
+          git clone --quiet --branch "$DEPLOY_BRANCH" \
+            "https://x-access-token:${GITOPS_REPO_TOKEN}@github.sec.samsung.net/${DEPLOY_REPO}.git" "$work"
+          cd "$work"
+          if [ ! -f deploy/ci/set_image_tag.py ]; then
+            echo "::error::deploy/ci/set_image_tag.py is not on branch $DEPLOY_BRANCH of $DEPLOY_REPO (guide, F1)"
+            exit 1
+          fi
+          git config user.name "data-agent-ci"
+          git config user.email "data-agent-ci@noreply.sec.samsung.net"
+          # Another workflow may write into the same file at the same moment.
+          # Then the push is refused, and this loop starts again from the newest state.
+          for attempt in 1 2 3 4 5; do
+            git fetch --quiet origin "$DEPLOY_BRANCH"
+            git reset --quiet --hard "origin/$DEPLOY_BRANCH"
+            python3 deploy/ci/set_image_tag.py set "$VALUES_FILE" "$PROGRAM" "$TAG" | tee "$RUNNER_TEMP/change.txt"
+            if git diff --quiet; then
+              echo "The settings file has this tag already. Nothing to commit."
+              break
+            fi
+            # "[skip ci]" tells GitHub not to start any workflow for this commit.
+            git commit --quiet --all --message "[deploy] stage $PROGRAM image $TAG [skip ci]"
+            if git push --quiet origin "HEAD:$DEPLOY_BRANCH"; then
+              echo "Committed to $DEPLOY_BRANCH: $(git rev-parse --short=7 HEAD)"
+              break
+            fi
+            if [ "$attempt" = 5 ]; then
+              echo "::error::Could not push to $DEPLOY_BRANCH of $DEPLOY_REPO after 5 tries"
+              exit 1
+            fi
+            sleep 3
+          done
+          {
+            echo "### Stage"
+            echo
+            echo "Image: \`$IMAGE:$TAG\`"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/change.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Tidy up the build machine
+        if: always()
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          rm -rf "$RUNNER_TEMP/deploy-repo"
+          if [ -n "$TAG" ]; then
+            docker rmi "$IMAGE:$TAG" > /dev/null 2>&1 || true
+          fi

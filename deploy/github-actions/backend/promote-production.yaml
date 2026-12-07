@@ -1,0 +1,133 @@
+# Promote to production: copies image tags from the stage settings file into
+# the production settings file of the data agent.
+#
+# This file belongs into the backend repo on the company GitHub, as
+#   .github/workflows/promote-production.yaml
+# Guide: docs/data-agent-github-actions-2026-12-07.md
+#
+# It never starts by itself. It has a button: "Actions", "Promote to
+# production", "Run workflow". It changes one file in Git and nothing in the
+# cluster. Production changes when you press SYNC on data-agent-prod in
+# Argo CD afterwards.
+
+name: Promote to production
+run-name: Promote to production (${{ inputs.programs }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      programs:
+        description: 'Which programs get the version that stage has'
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - backend
+          - frontend
+          - mongodbMcp
+          - milvusMcp
+      allow_older:
+        description: 'Allow going back to an older version'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: data-agent-promote-production
+  cancel-in-progress: false
+
+env:
+  # Where the settings files are: the backend repo, branch master.
+  DEPLOY_REPO: GT8-AutomationVision/cosmo-data-agent-backend
+  DEPLOY_BRANCH: master
+  STAGE_FILE: deploy/argocd/environments/stage/data-agent.yaml
+  PRODUCTION_FILE: deploy/argocd/environments/production/data-agent.yaml
+
+jobs:
+  promote:
+    # Only on the company GitHub. A copy of this repo on github.com has no
+    # build machines, so there the job is skipped.
+    if: github.server_url != 'https://github.com'
+    # The build machines of the company, the same ones the defect agent uses.
+    runs-on: [code-linux, code-xlarge]
+    timeout-minutes: 10
+    steps:
+      - name: Copy the tags from stage to production
+        env:
+          PROGRAMS: ${{ inputs.programs }}
+          ALLOW_OLDER: ${{ inputs.allow_older }}
+          GITOPS_REPO_TOKEN: ${{ secrets.GITOPS_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GITOPS_REPO_TOKEN" ]; then
+            echo "::error::The secret GITOPS_REPO_TOKEN is missing in this repo (guide, Part E)"
+            exit 1
+          fi
+          option=""
+          if [ "$ALLOW_OLDER" = "true" ]; then
+            option="--allow-older"
+          fi
+          work="$RUNNER_TEMP/deploy-repo"
+          rm -rf "$work"
+          git clone --quiet --branch "$DEPLOY_BRANCH" \
+            "https://x-access-token:${GITOPS_REPO_TOKEN}@github.sec.samsung.net/${DEPLOY_REPO}.git" "$work"
+          cd "$work"
+          if [ ! -f deploy/ci/set_image_tag.py ]; then
+            echo "::error::deploy/ci/set_image_tag.py is not on branch $DEPLOY_BRANCH of $DEPLOY_REPO (guide, F1)"
+            exit 1
+          fi
+          git config user.name "data-agent-ci"
+          git config user.email "data-agent-ci@noreply.sec.samsung.net"
+          # A Publish workflow may write into the stage file at the same moment.
+          # Then the push is refused, and this loop starts again from the newest state.
+          for attempt in 1 2 3 4 5; do
+            git fetch --quiet origin "$DEPLOY_BRANCH"
+            git reset --quiet --hard "origin/$DEPLOY_BRANCH"
+            if ! python3 deploy/ci/set_image_tag.py promote "$STAGE_FILE" "$PRODUCTION_FILE" "$PROGRAMS" $option \
+              > "$RUNNER_TEMP/change.txt" 2> "$RUNNER_TEMP/problem.txt"; then
+              # The script refused, for example because stage has an older version.
+              cat "$RUNNER_TEMP/problem.txt"
+              {
+                echo "### Nothing was changed"
+                echo
+                echo '```'
+                cat "$RUNNER_TEMP/problem.txt"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::Nothing was changed. The reason is in the lines above and on the summary page."
+              exit 1
+            fi
+            cat "$RUNNER_TEMP/change.txt"
+            if git diff --quiet; then
+              echo "Production has these tags already. Nothing to commit."
+              break
+            fi
+            # "[skip ci]" tells GitHub not to start any workflow for this commit.
+            git commit --quiet --all --message "[deploy] production gets the stage version of: $PROGRAMS [skip ci]"
+            if git push --quiet origin "HEAD:$DEPLOY_BRANCH"; then
+              echo "Committed to $DEPLOY_BRANCH: $(git rev-parse --short=7 HEAD)"
+              break
+            fi
+            if [ "$attempt" = 5 ]; then
+              echo "::error::Could not push to $DEPLOY_BRANCH of $DEPLOY_REPO after 5 tries"
+              exit 1
+            fi
+            sleep 3
+          done
+          {
+            echo "### Production settings file"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/change.txt"
+            echo '```'
+            echo
+            echo "Nothing has changed in the cluster yet. Next: Argo CD, data-agent-prod, REFRESH, DIFF, SYNC."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Tidy up the build machine
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/deploy-repo"

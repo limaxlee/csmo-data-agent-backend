@@ -10,6 +10,16 @@ from data_agent.services.agent_runner import AgentRunner
 
 _NOW = datetime(2026, 11, 24, 10, 15, tzinfo=timezone.utc)
 
+_LINK_ID = "link-e0a0bd739f"
+_OTHER_LINK_ID = "link-de5ccf5a33"
+_URL = "https://storage.example/bucket/a.jpg?X-Amz-Date=20261207T093933Z&X-Amz-Expires=7200&X-Amz-Signature=abc"
+_OTHER_URL = "https://storage.example/bucket/b.jpg?X-Amz-Date=20261207T093933Z&X-Amz-Expires=7200&X-Amz-Signature=def"
+
+
+async def _stream(events):
+    for event in events:
+        yield event
+
 
 def _build_event(mocker, author, texts):
     event = mocker.MagicMock()
@@ -39,7 +49,8 @@ class TestAgentRunner:
             artifact_service=mocker.MagicMock(),
             title_generator=mocker.MagicMock(),
             session_lock=session_lock,
-            session_repository=mocker.MagicMock()
+            session_repository=mocker.MagicMock(),
+            session_link=mocker.MagicMock()
         )
 
     @pytest.mark.asyncio
@@ -185,10 +196,12 @@ class TestAgentRunner:
         artifact_service = agent_runner._artifact_service
         session_service = agent_runner._session_service
         session_lock = agent_runner._session_lock
+        session_link = agent_runner._session_link
 
         artifact_service.delete_session_artifacts = mocker.AsyncMock(return_value=2)
         session_service.delete_session = mocker.AsyncMock()
         session_lock.delete = mocker.AsyncMock()
+        session_link.delete = mocker.AsyncMock()
 
         await agent_runner.delete_session(user_id="user-1", session_id="session-1")
 
@@ -196,6 +209,11 @@ class TestAgentRunner:
         assert session_service.delete_session.await_args.kwargs["session_id"] == "session-1"
         assert session_service.delete_session.await_args.kwargs["user_id"] == "user-1"
         session_lock.delete.assert_awaited_once_with(
+            app_name=agent_runner._app_name,
+            user_id="user-1",
+            session_id="session-1"
+        )
+        session_link.delete.assert_awaited_once_with(
             app_name=agent_runner._app_name,
             user_id="user-1",
             session_id="session-1"
@@ -236,6 +254,22 @@ class TestAgentRunner:
         agent_runner._session_lock.get_run_state.return_value = RunState.RUNNING
         result = await agent_runner.get_session(user_id="user-1", session_id="session-1")
         assert result.run_state == RunState.RUNNING
+
+        # The link IDs of the saved answers are resolved on the way out.
+        answer = _build_event(mocker, "root_orchestrator", [f"[View Data]({_LINK_ID})"])
+        answer.timestamp = 1700000000.0
+        event.timestamp = 1700000000.0
+        session.events = [event, answer]
+        agent_runner._session_link.get_links = mocker.AsyncMock(return_value={_LINK_ID: _URL})
+
+        result = await agent_runner.get_session(user_id="user-1", session_id="session-1")
+
+        assert result.events[1].content.parts[0].text == f"[View Data]({_URL})"
+        agent_runner._session_link.get_links.assert_awaited_once_with(
+            app_name=agent_runner._app_name,
+            user_id="user-1",
+            session_id="session-1"
+        )
 
         agent_runner._session_service.get_session.return_value = None
         with pytest.raises(ValueError):
@@ -404,6 +438,216 @@ class TestAgentRunner:
 
         with pytest.raises(ValueError):
             await agent_runner.create_session_title(user_id="user-1", session_id="session-1")
+
+    def test_get_link_map(self):
+        link_map = {}
+        AgentRunner._get_link_map({"link_map": {_LINK_ID: _URL}}, link_map)
+
+        assert link_map == {_LINK_ID: _URL}
+
+        # The map is found at any depth, and inside a JSON string as well.
+        link_map = {}
+        AgentRunner._get_link_map(
+            {"result": [{"items": []}, {"link_map": {_LINK_ID: _URL}}], "text": "no links here"},
+            link_map
+        )
+        AgentRunner._get_link_map({"result": f'{{"link_map": {{"{_OTHER_LINK_ID}": "{_OTHER_URL}"}}}}'}, link_map)
+
+        assert link_map == {_LINK_ID: _URL, _OTHER_LINK_ID: _OTHER_URL}
+
+        # Entries that are not text, and text that is not JSON, are skipped.
+        link_map = {}
+        AgentRunner._get_link_map({"link_map": {_LINK_ID: None, _OTHER_LINK_ID: 7}}, link_map)
+        AgentRunner._get_link_map({"link_map": "not a map"}, link_map)
+        AgentRunner._get_link_map('"link_map" is mentioned, but this is not JSON', link_map)
+        AgentRunner._get_link_map(None, link_map)
+
+        assert link_map == {}
+
+    @pytest.mark.asyncio
+    async def test_save_links(self, mocker, agent_runner):
+        session_link = agent_runner._session_link
+        session_link.delete_expired = mocker.AsyncMock()
+        session_link.save = mocker.AsyncMock()
+
+        await agent_runner._save_links("user-1", "session-1", {_LINK_ID: _URL})
+
+        # Only the expired links of this session are removed, before the new ones are stored.
+        session_link.delete_expired.assert_awaited_once_with(
+            app_name=agent_runner._app_name,
+            user_id="user-1",
+            session_id="session-1"
+        )
+
+        kwargs = session_link.save.await_args.kwargs
+        assert kwargs["app_name"] == agent_runner._app_name
+        assert kwargs["user_id"] == "user-1"
+        assert kwargs["session_id"] == "session-1"
+        assert len(kwargs["links"]) == 1
+        assert kwargs["links"][0].link_id == _LINK_ID
+        assert kwargs["links"][0].url == _URL
+        assert kwargs["links"][0].expires_at == datetime(2026, 12, 7, 11, 39, 33, tzinfo=timezone.utc)
+
+        # A failure is logged and does not reach the caller.
+        session_link.save = mocker.AsyncMock(side_effect=RuntimeError("DB down"))
+        await agent_runner._save_links("user-1", "session-1", {_LINK_ID: _URL})
+
+        session_link.save = mocker.AsyncMock()
+        session_link.delete_expired = mocker.AsyncMock(side_effect=RuntimeError("DB down"))
+        await agent_runner._save_links("user-1", "session-1", {_LINK_ID: _URL})
+
+        session_link.save.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_resolve_response_links(self, mocker, agent_runner):
+        session_link = agent_runner._session_link
+        session_link.get_links = mocker.AsyncMock(return_value={})
+
+        # No link ID in the text: nothing is read.
+        result = await agent_runner._resolve_response_links("user-1", "session-1", "No links", {_LINK_ID: _URL})
+
+        assert result == "No links"
+        session_link.get_links.assert_not_awaited()
+
+        # Every link ID comes from this run: the table is not needed.
+        result = await agent_runner._resolve_response_links(
+            "user-1", "session-1", f"[View Data]({_LINK_ID})", {_LINK_ID: _URL}
+        )
+
+        assert result == f"[View Data]({_URL})"
+        session_link.get_links.assert_not_awaited()
+
+        # A link ID of an earlier turn is looked up in the table.
+        session_link.get_links = mocker.AsyncMock(return_value={_OTHER_LINK_ID: _OTHER_URL})
+        result = await agent_runner._resolve_response_links(
+            "user-1", "session-1", f"[New]({_LINK_ID}) and [Old]({_OTHER_LINK_ID})", {_LINK_ID: _URL}
+        )
+
+        assert result == f"[New]({_URL}) and [Old]({_OTHER_URL})"
+        session_link.get_links.assert_awaited_once_with(
+            app_name=agent_runner._app_name,
+            user_id="user-1",
+            session_id="session-1"
+        )
+
+        # A link of this run wins over a saved one with the same ID.
+        session_link.get_links = mocker.AsyncMock(return_value={_LINK_ID: _OTHER_URL})
+        result = await agent_runner._resolve_response_links(
+            "user-1", "session-1", f"[New]({_LINK_ID}) and [Old]({_OTHER_LINK_ID})", {_LINK_ID: _URL}
+        )
+
+        assert result == f"[New]({_URL}) and Old (link expired)"
+
+        # A link ID nobody knows, or a table that cannot be read, ends as text and not as a link.
+        session_link.get_links = mocker.AsyncMock(return_value={})
+        result = await agent_runner._resolve_response_links("user-1", "session-1", f"[View Data]({_LINK_ID})", {})
+
+        assert result == "View Data (link expired)"
+
+        session_link.get_links = mocker.AsyncMock(side_effect=RuntimeError("DB down"))
+        result = await agent_runner._resolve_response_links(
+            "user-1", "session-1", f"[New]({_LINK_ID}) and [Old]({_OTHER_LINK_ID})", {_LINK_ID: _URL}
+        )
+
+        assert result == f"[New]({_URL}) and Old (link expired)"
+
+    @pytest.mark.asyncio
+    async def test_resolve_event_links(self, mocker, agent_runner):
+        session_link = agent_runner._session_link
+        session_link.get_links = mocker.AsyncMock(return_value={_LINK_ID: _URL})
+
+        # No link ID in any answer: nothing is read.
+        events = [
+            _build_event(mocker, "user", ["Hello"]),
+            _build_event(mocker, "root_orchestrator", ["Hi"]),
+            _build_event(mocker, "system", None)
+        ]
+        await agent_runner._resolve_event_links("user-1", "session-1", events)
+
+        session_link.get_links.assert_not_awaited()
+        assert events[1].content.parts[0].text == "Hi"
+
+        user_event = _build_event(mocker, "user", [f"What is {_LINK_ID}?"])
+        answer = _build_event(
+            mocker,
+            "root_orchestrator",
+            ["Thinking", f"[Live]({_LINK_ID}) and [Old]({_OTHER_LINK_ID})", None]
+        )
+        await agent_runner._resolve_event_links("user-1", "session-1", [user_event, answer])
+
+        session_link.get_links.assert_awaited_once_with(
+            app_name=agent_runner._app_name,
+            user_id="user-1",
+            session_id="session-1"
+        )
+        assert answer.content.parts[0].text == "Thinking"
+        assert answer.content.parts[1].text == f"[Live]({_URL}) and Old (link expired)"
+        assert answer.content.parts[2].text is None
+
+        # What the user typed is left as it is.
+        assert user_event.content.parts[0].text == f"What is {_LINK_ID}?"
+
+        session_link.get_links = mocker.AsyncMock(side_effect=RuntimeError("DB down"))
+        answer = _build_event(mocker, "root_orchestrator", [f"[Live]({_LINK_ID})"])
+
+        with pytest.raises(RuntimeError, match="DB down"):
+            await agent_runner._resolve_event_links("user-1", "session-1", [answer])
+
+    @pytest.mark.asyncio
+    async def test_get_agent_response(self, mocker, agent_runner):
+        agent_runner._save_links = mocker.AsyncMock()
+        agent_runner._session_link.get_links = mocker.AsyncMock(return_value={})
+
+        tool_event = mocker.MagicMock()
+        tool_event.content.parts = [mocker.MagicMock(function_response=mocker.MagicMock(
+            response={"result": {"link_map": {_LINK_ID: _URL}}}
+        ))]
+        tool_event.is_final_response.return_value = False
+
+        final_event = mocker.MagicMock(timestamp=1700000000.0)
+        final_event.content.parts = [mocker.MagicMock(function_response=None, text=f"[View Data]({_LINK_ID})")]
+        final_event.is_final_response.return_value = True
+
+        agent_runner._runner.run_async = mocker.MagicMock(return_value=_stream([tool_event, final_event]))
+        content = mocker.MagicMock()
+
+        response, timestamp = await agent_runner._get_agent_response("user-1", "session-1", content)
+
+        assert response == f"[View Data]({_URL})"
+        assert timestamp == 1700000000.0
+        agent_runner._runner.run_async.assert_called_once_with(
+            user_id="user-1",
+            session_id="session-1",
+            new_message=content
+        )
+        agent_runner._save_links.assert_awaited_once_with("user-1", "session-1", {_LINK_ID: _URL})
+
+        # A run without tool links stores nothing, and a link ID it repeats is resolved from the table.
+        agent_runner._save_links.reset_mock()
+        agent_runner._session_link.get_links = mocker.AsyncMock(return_value={_LINK_ID: _URL})
+        agent_runner._runner.run_async = mocker.MagicMock(return_value=_stream([final_event]))
+
+        response, _ = await agent_runner._get_agent_response("user-1", "session-1", content)
+
+        assert response == f"[View Data]({_URL})"
+        agent_runner._save_links.assert_not_awaited()
+
+        # A link ID with no live link is not left behind as a link.
+        agent_runner._session_link.get_links = mocker.AsyncMock(return_value={})
+        agent_runner._runner.run_async = mocker.MagicMock(return_value=_stream([final_event]))
+
+        response, _ = await agent_runner._get_agent_response("user-1", "session-1", content)
+
+        assert response == "View Data (link expired)"
+
+        # No final response: the default text, and the current time.
+        agent_runner._runner.run_async = mocker.MagicMock(return_value=_stream([]))
+        mocker.patch("data_agent.services.agent_runner.time.time", return_value=1700000005.0)
+
+        response, timestamp = await agent_runner._get_agent_response("user-1", "session-1", content)
+
+        assert response == "No response received."
+        assert timestamp == 1700000005.0
 
     @pytest.mark.asyncio
     async def test_run(self, mocker, agent_runner):

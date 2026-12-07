@@ -2,7 +2,7 @@ from .agent import (
     CreateSessionResponse, ListSessionsResponse, GetSessionResponse,
     LoadSessionArtifactRequest, LoadSessionArtifactResponse, GetRunStateResponse,
     RenameSessionRequest, CreateSessionTitleResponse, RunAgentRequest, RunAgentResponse, SessionInfo,
-    SessionSummaryInfo, ListAllSessionsRequest, ListAllSessionsResponse
+    SessionSummaryInfo, ListAllSessionsRequest, ListAllSessionsResponse, SessionLinkInfo
 )
 from .auth import (
     SsoIdentity, UserInfo, GetCurrentUserResponse, ListUsersRequest, ListUsersResponse,

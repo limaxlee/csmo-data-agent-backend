@@ -1,4 +1,3 @@
-import re
 import uuid
 import time
 import json
@@ -15,14 +14,16 @@ from common.constants import (
     AppNames, RunState, EventAuthors,
     SessionStateFields, ArtifactPrefix, DEFAULT_AGENT_RESPONSE
 )
-from data_agent.infra import ObjectStorageArtifactService, SessionLockRepository, SessionRepository
+from data_agent.infra import (
+    ObjectStorageArtifactService, SessionLinkRepository, SessionLockRepository, SessionRepository
+)
 from data_agent.schemas import *
 from data_agent.services.title_generator import TitleGenerator
-from data_agent.utils import convert_unix_to_datetime, normalize_text_filter
+from data_agent.utils import (
+    convert_unix_to_datetime, normalize_text_filter, find_link_ids, resolve_link_ids, get_link_expiry
+)
 
 logger = logging.getLogger(__name__)
-
-_LINK_ID_PATTERN = re.compile(r"link-[0-9a-f]{10}")
 
 
 class AgentRunner:
@@ -33,7 +34,8 @@ class AgentRunner:
             artifact_service: ObjectStorageArtifactService,
             title_generator: TitleGenerator,
             session_lock: SessionLockRepository,
-            session_repository: SessionRepository
+            session_repository: SessionRepository,
+            session_link: SessionLinkRepository
     ):
         self._app_name = AppNames.ROOT
         self._session_service = session_service
@@ -41,6 +43,7 @@ class AgentRunner:
         self._title_generator = title_generator
         self._session_lock = session_lock
         self._session_repository = session_repository
+        self._session_link = session_link
         self._runner = Runner(
             agent=agent,
             app_name=AppNames.ROOT,
@@ -152,6 +155,12 @@ class AgentRunner:
                 session_id=session_id
             )
 
+            await self._session_link.delete(
+                app_name=self._app_name,
+                user_id=user_id,
+                session_id=session_id
+            )
+
             logger.info(f"Deleted {session_id} session of user {user_id} with {deleted} artifact objects")
         except Exception as e:
             logger.exception(f"Failed to delete session {session_id} of user {user_id}: {str(e)}")
@@ -169,6 +178,8 @@ class AgentRunner:
 
             for event in session.events:
                 event.timestamp = convert_unix_to_datetime(event.timestamp)
+
+            await self._resolve_event_links(user_id, session_id, session.events)
 
             run_state = await self._session_lock.get_run_state(
                 app_name=self._app_name,
@@ -304,7 +315,10 @@ class AgentRunner:
         if isinstance(item, dict):
             found_link_map = item.get("link_map")
             if isinstance(found_link_map, dict):
-                link_map.update(found_link_map)
+                link_map.update({
+                    link_id: url for link_id, url in found_link_map.items()
+                    if isinstance(link_id, str) and isinstance(url, str)
+                })
             for value in item.values():
                 cls._get_link_map(value, link_map)
         elif isinstance(item, list):
@@ -315,6 +329,78 @@ class AgentRunner:
                 cls._get_link_map(json.loads(item), link_map)
             except ValueError:
                 pass
+
+    async def _save_links(self, user_id: str, session_id: str, link_map: dict[str, str]):
+        # The answer of the run is already complete. A failure here must not turn it into an error.
+        try:
+            await self._session_link.delete_expired(
+                app_name=self._app_name,
+                user_id=user_id,
+                session_id=session_id
+            )
+            await self._session_link.save(
+                app_name=self._app_name,
+                user_id=user_id,
+                session_id=session_id,
+                links=[
+                    SessionLinkInfo(link_id=link_id, url=url, expires_at=get_link_expiry(url))
+                    for link_id, url in link_map.items()
+                ]
+            )
+        except Exception as e:
+            logger.exception(f"Failed to save links for session {session_id} of user {user_id}: {str(e)}")
+
+    async def _resolve_response_links(
+            self,
+            user_id: str,
+            session_id: str,
+            response: str,
+            link_map: dict[str, str]
+    ) -> str:
+        link_ids = find_link_ids(response)
+        if not link_ids:
+            return response
+
+        # The reply may repeat a link ID of an earlier turn. Only the table still knows those.
+        if not link_ids <= link_map.keys():
+            try:
+                saved_link_map = await self._session_link.get_links(
+                    app_name=self._app_name,
+                    user_id=user_id,
+                    session_id=session_id
+                )
+                link_map = {**saved_link_map, **link_map}
+            except Exception as e:
+                logger.exception(f"Failed to load links for session {session_id} of user {user_id}: {str(e)}")
+
+        expired_link_ids = link_ids - link_map.keys()
+        if expired_link_ids:
+            logger.warning(
+                f"Response for session {session_id} of user {user_id} has link IDs "
+                f"without a live link: {sorted(expired_link_ids)}"
+            )
+
+        return resolve_link_ids(response, link_map)
+
+    async def _resolve_event_links(self, user_id: str, session_id: str, events: list[Event]):
+        # The saved events keep the link IDs the agent wrote. They are resolved each time the session is read.
+        parts = [
+            part
+            for event in events
+            if event.author != EventAuthors.USER and event.content and event.content.parts
+            for part in event.content.parts
+            if isinstance(part.text, str) and find_link_ids(part.text)
+        ]
+        if not parts:
+            return
+
+        link_map = await self._session_link.get_links(
+            app_name=self._app_name,
+            user_id=user_id,
+            session_id=session_id
+        )
+        for part in parts:
+            part.text = resolve_link_ids(part.text, link_map)
 
     async def _build_user_content(
             self,
@@ -386,8 +472,10 @@ class AgentRunner:
                         response = f"Agent escalated: {event.error_message or 'No specific message.'}"
         finally:
             await events.aclose()
-        if response and link_map:
-            response = _LINK_ID_PATTERN.sub(lambda m: link_map.get(m.group(0), m.group(0)), response)
+        if link_map:
+            await self._save_links(user_id, session_id, link_map)
+        if response:
+            response = await self._resolve_response_links(user_id, session_id, response, link_map)
         if timestamp is None:
             logger.warning(f"Agent produced no final response for session {session_id} of user {user_id}")
             timestamp = time.time()

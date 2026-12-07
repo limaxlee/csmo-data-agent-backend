@@ -61,8 +61,13 @@ TOOL TABLE - exactly three operations. Pick with this table, nothing else:
 
 2. COLLECTION METADATA (mcp_milvus_get_collection_info):
    - Use for data counts and per-class distribution. Report total data count and data count per prediction class.
+   - Give every label name exactly as stored, character for character. The orchestrator shows these labels to
+     the user and reuses them for coreset sampling.
 
 3. CORESET SAMPLING (mcp_milvus_get_k_center_sampled_data_as_zip_file):
+   - The orchestrator checks the label distribution before it requests sampling and hands over label names
+     exactly as stored. Use them verbatim as the keys of sample_classes and the entries of keep_classes:
+     never rename, re-case, or translate a label.
    - vector_field: "feature_vector".
    - sample_classes: per-label caps from the user, e.g. {"Good": 1000, "NG": 2000}. 
      keep_classes: labels to include in full, unsampled. Labels in neither set are

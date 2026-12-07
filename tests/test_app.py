@@ -68,6 +68,10 @@ class TestLifespan:
         session_lock.initialize = mocker.AsyncMock()
         session_lock_cls = mocker.patch.object(app_module, "SessionLockRepository", return_value=session_lock)
 
+        session_link = mocker.MagicMock()
+        session_link.initialize = mocker.AsyncMock()
+        session_link_cls = mocker.patch.object(app_module, "SessionLinkRepository", return_value=session_link)
+
         user_repository = mocker.MagicMock()
         user_repository.initialize = mocker.AsyncMock()
         user_repository_cls = mocker.patch.object(app_module, "UserRepository", return_value=user_repository)
@@ -83,6 +87,8 @@ class TestLifespan:
             db_client=db_client,
             session_lock=session_lock,
             session_lock_cls=session_lock_cls,
+            session_link=session_link,
+            session_link_cls=session_link_cls,
             user_repository=user_repository,
             user_repository_cls=user_repository_cls,
             session_service=session_service,
@@ -106,6 +112,8 @@ class TestLifespan:
             infra.object_storage.connect.assert_awaited_once()
             infra.session_lock_cls.assert_called_once_with(db_client=infra.db_client)
             infra.session_lock.initialize.assert_awaited_once()
+            infra.session_link_cls.assert_called_once_with(db_client=infra.db_client)
+            infra.session_link.initialize.assert_awaited_once()
             infra.user_repository_cls.assert_called_once_with(db_client=infra.db_client)
             infra.user_repository.initialize.assert_awaited_once()
 
@@ -134,6 +142,7 @@ class TestLifespan:
             assert kwargs["title_generator"] is infra.title_generator_cls.return_value
             assert kwargs["session_lock"] is infra.session_lock
             assert kwargs["session_repository"] is infra.session_repository_cls.return_value
+            assert kwargs["session_link"] is infra.session_link
 
             infra.db_client.close.assert_not_awaited()
             infra.object_storage.close.assert_not_awaited()
@@ -165,6 +174,7 @@ class TestLifespan:
                 pass
 
         infra.session_lock.initialize.assert_not_awaited()
+        infra.session_link.initialize.assert_not_awaited()
         infra.user_repository.initialize.assert_not_awaited()
         infra.session_service.prepare_tables.assert_not_awaited()
         infra.agent_runner_cls.assert_not_called()

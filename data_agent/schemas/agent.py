@@ -30,6 +30,12 @@ class SessionSummaryInfo(BaseModel):
     run_state: RunState = RunState.IDLE
 
 
+class SessionLinkInfo(BaseModel):
+    link_id: str
+    url: str
+    expires_at: AwareDatetime
+
+
 class ListAllSessionsRequest(BaseModel):
     user_id: str | None = Field(default=None, max_length=MAX_USER_ID_LENGTH)
     search: str | None = Field(default=None, max_length=MAX_SEARCH_LENGTH)

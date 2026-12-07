@@ -9,6 +9,10 @@ HEALTH_CHECK_TIMEOUT = 5
 
 DEFAULT_AGENT_RESPONSE = "No response received."
 
+# Used for a download link whose own address does not say when it expires.
+DEFAULT_LINK_LIFETIME_SECONDS = 7200
+EXPIRED_LINK_LABEL = "link expired"
+
 BEARER_PREFIX = "Bearer "
 SERVICE_TOKEN_TYPE = "service"
 SERVICE_TOKEN_ALGORITHM = "HS256"

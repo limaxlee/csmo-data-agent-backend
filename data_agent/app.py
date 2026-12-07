@@ -6,7 +6,7 @@ from data_agent.agents import root_agent
 from data_agent.exceptions import register_exception_handlers
 from data_agent.infra import (
     ObjectStorage, PostgreSQLClient, ObjectStorageArtifactService,
-    SessionLockRepository, SessionRepository, UserRepository, postgresql_dsn
+    SessionLinkRepository, SessionLockRepository, SessionRepository, UserRepository, postgresql_dsn
 )
 from data_agent.middleware import register_middleware
 from data_agent.routers import router
@@ -23,6 +23,9 @@ async def lifespan(app: FastAPI):
 
     session_lock = SessionLockRepository(db_client=db_client)
     await session_lock.initialize()
+
+    session_link = SessionLinkRepository(db_client=db_client)
+    await session_link.initialize()
 
     user_repository = UserRepository(db_client=db_client)
     await user_repository.initialize()
@@ -42,7 +45,8 @@ async def lifespan(app: FastAPI):
         artifact_service=ObjectStorageArtifactService(storage=object_storage),
         title_generator=TitleGenerator(),
         session_lock=session_lock,
-        session_repository=SessionRepository(db_client=db_client)
+        session_repository=SessionRepository(db_client=db_client),
+        session_link=session_link
     )
     try:
         yield

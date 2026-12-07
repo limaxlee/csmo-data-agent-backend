@@ -59,6 +59,10 @@ MODEL RESOLUTION REQUESTS:
 When asked to resolve or confirm a model, return the EXACT stored values of modelName, modelVersion, date
 (deployment date), gbm, process, and task, character for character. These values are reused downstream to
 locate the model's data - do not paraphrase, reformat, or shorten them.
+- ALWAYS run the lookup, even when the request already contains a complete-looking name, version, and
+  process. A model is confirmed only when a stored record for it was returned by the lookup.
+- If no stored model matches, say plainly that no such model exists. Never echo the requested name back as
+  if it were confirmed.
 
 SUMMARY (type B) ANSWERS:
 Report per prediction class: data count, avg/min/max confidence, avg/min/max elapsed time. When the period

@@ -3,6 +3,16 @@
 Written 2026-12-07. It continues `docs/data-agent-kubernetes-deploy-2026-11-26.md`, which this
 text calls "the deploy guide".
 
+Changed 2026-12-08, twice:
+
+- The results of Checks 9 to 11 are filled in.
+- The order is turned around, as you asked: a build goes to **production first**. `Publish`
+  starts only with its button, builds the branch you choose, and writes the tag into the
+  production settings file. Stage gets the same version afterwards with a second button,
+  `Copy production to stage`. Parts F to H are written anew for that, and there is no Part I
+  any more. Gone from the text and from the files: the start of `Publish` on every push to
+  `master`, the button `Promote to production`, and stage syncing by itself.
+
 **Where this starts from.** On 2026-12-07 you told me that everything is deployed to
 production and works, and you showed me the folder `deploy/argocd/` of the company repo. What
 I took from it:
@@ -10,13 +20,13 @@ I took from it:
 - Production runs backend `2026.12.07-f95e755` and frontend `2026.12.07-d191b68`. Its
   forwarding rule is switched on, so `https://dice.gtrai.sec.samsung.net/data-agent` is served
   by the cluster.
-- Stage still has the four tags of 2026-12-02. Production is newer than stage today. That
-  matters once, in Part I.
-- Both Argo CD Applications are synced by hand.
+- Stage still has the four tags of 2026-12-02. Production is newer than stage today. Part H
+  brings stage up to date.
+- Both Argo CD Applications are synced by hand. That stays so.
 - Every pod is tied to the node `gpu08`.
 
 **The step names continue the deploy guide.** Its parts are A to D and its checks are 1 to 8.
-This guide has parts E to I and checks 9 to 12. A name like "F3" then means one step only,
+This guide has parts E to H and checks 9 to 12. A name like "F3" then means one step only,
 whichever guide you have open.
 
 No key, token or password is written here. Where one is needed, the text says where it comes
@@ -35,8 +45,7 @@ from.
 - [Part E: the keys](#part-e-the-keys)
 - [Part F: the backend repo](#part-f-the-backend-repo)
 - [Part G: the other three repos](#part-g-the-other-three-repos)
-- [Part H: stage follows by itself](#part-h-stage-follows-by-itself)
-- [Part I: production with one button](#part-i-production-with-one-button)
+- [Part H: stage with one button](#part-h-stage-with-one-button)
 - [Later: everyday use](#later-everyday-use)
 - [If something goes wrong](#if-something-goes-wrong)
 - [What I could not check from here](#what-i-could-not-check-from-here)
@@ -48,27 +57,40 @@ from.
 ## The short version
 
 Today a new version costs you a login on `10.240.35.180`, a `git pull`, four or five pieces of
-commands, and two edits of a file on `master`, each followed by a Sync. After this guide it is:
+commands, and an edit of a file on `master`, followed by a Sync. After this guide it is:
 
-1. You push code to `master` of a repo.
-2. GitHub builds the image, pushes it to the registry and writes the new tag into the stage
-   settings file. Argo CD brings it to stage. You do nothing in this step.
-3. You test on `https://stage.gtrai.sec.samsung.net/data-agent`.
-4. You press one button in GitHub, "Promote to production", and then `SYNC` on
-   `data-agent-prod` in Argo CD.
+1. You push your code to the company repo of that program. Any branch.
+2. You press one button in that repo: tab "Actions", `Publish`, `Run workflow`. Its box asks
+   which branch to build.
+3. GitHub builds the image from that branch, pushes it to the registry and writes the new tag
+   into the **production** settings file. You do nothing in this step.
+4. You press `SYNC` on `data-agent-prod` in Argo CD. Production runs the new version.
+5. When stage should have the same version: a second button, `Copy production to stage`, and
+   `SYNC` on `data-agent-stage`.
 
 The server `10.240.35.180` is not needed for a new version any more, and you no longer edit
 `master` by hand for one.
 
+**Each program is deployed from its own repo.** The frontend from the frontend repo, the
+backend from the backend repo, each MCP server from its own repo. Every one of the four has
+its own `Publish` button ([Which repo has which button](#which-repo-has-which-button)).
+
+**A push builds nothing and deploys nothing.** Only the button does, and the button asks
+which branch.
+
+**Production comes first, so a version is not tried on stage before.** What protects
+production is this: the button changes one line in Git and nothing in the cluster.
+Production changes when you press `SYNC`, after `DIFF` has shown you what will change. And
+the version before is one edit away ([Going back](#going-back)).
+
 **Will it be difficult?** No. The work is small:
 
 - six small text files, put into four repos,
-- three keys, stored in each of the four repos,
-- one switch in Argo CD.
+- three keys, stored in each of the four repos. You did that on 2026-12-08.
 
 All six files are written. They are in this repo, in `deploy/ci/` and `deploy/github-actions/`,
 and in full in the [appendix](#appendix-every-file). No program code changes, no `Dockerfile`
-changes, and the chart in `deploy/argocd/` stays as it is.
+changes, the chart in `deploy/argocd/` stays as it is, and nothing changes in Argo CD.
 
 What I cannot promise is something I cannot see from here: whether your four repos may use
 the company's build machines the way the defect agent's repos do. The
@@ -78,12 +100,11 @@ image that nobody uses is left in the registry.
 
 The work, in order:
 
-1. **Part E.** Store the keys in the four repos.
+1. **Part E.** Store the keys in the four repos. Done, except for the date of the token.
 2. **Part F.** The backend repo: add one script and one workflow, run it once with the button,
-   and bring the result to stage by hand.
+   and sync production.
 3. **Part G.** The same for the frontend and the two MCP servers. One file each.
-4. **Part H.** Tell Argo CD to sync stage by itself.
-5. **Part I.** Add the button for production, and use it once.
+4. **Part H.** Add the button for stage, and use it once.
 
 You can stop after any part. What is done by then keeps working, and everything else is done
 by hand as before.
@@ -97,47 +118,51 @@ by hand as before.
 2. The steps run on a **build machine** of the company (GitHub calls it a "runner"). It is a
    machine that waits for work. It has Docker, Git and Python, and nothing of yours. Every run
    starts by downloading your code.
-3. A workflow starts for a reason that is written in its file. Here there are two: a push to
-   `master`, or the button `Run workflow` on the repo's "Actions" page.
+3. A workflow starts for a reason that is written in its file. Here there is one reason only:
+   the button `Run workflow` on the repo's "Actions" page. Nothing starts by itself. The
+   button asks which branch to build.
 4. The workflow **Publish** does what you did by hand in Part A of the deploy guide, in the
    same order: get the code, build the image, look into it, push it. Then it does what you
-   did with the pencil: it writes the new tag into the stage settings file on `master` of
-   the backend repo. That is a normal commit, made under the name `data-agent-ci`.
+   did with the pencil: it writes the new tag into the production settings file on `master`
+   of the backend repo. That is a normal commit, made under the name `data-agent-ci`.
 5. Nothing else changes about the deployment. Git is still the source of truth, and Argo CD
    still reads `deploy/argocd/` on `master`. GitHub Actions never talks to the cluster. It
    only changes a line in Git, as you did.
-6. For stage, Argo CD notices the new commit and syncs by itself (after Part H). For
-   production, a second workflow, **Promote to production**, copies the tags from the stage
-   file into the production file. It has a button and never starts by itself. The Sync of
-   production stays a button you press in Argo CD.
-7. The keys are not in the workflow files. They are stored in the repo's settings as
+6. Production changes when you press `SYNC` on `data-agent-prod` in Argo CD, as today.
+7. For stage, a second workflow, **Copy production to stage**, copies the tags from the
+   production file into the stage file. It has a button too and never starts by itself.
+   Then you press `SYNC` on `data-agent-stage`.
+8. The keys are not in the workflow files. They are stored in the repo's settings as
    **repository secrets**, and the workflow refers to them by name.
 
 ```
-You: git push to master of one of the four repos     (or the button "Run workflow")
+You: git push of your branch to one of the four repos          (starts nothing)
+You: tab "Actions", "Publish", button "Run workflow", choose the branch
    |
    v
 GitHub Actions: workflow "Publish" of that repo, on a build machine of the company
-   |   1. get the code                      what "git pull" and "git clone" did
+   |   1. get the code of that branch       what "git pull" and "git clone" did
    |   2. build the image                   docker build
    |   3. look into the image               docker run ... cat config.yaml
    |   4. push it to the registry           docker push
    |   5. write the tag into                what the pencil did
-   |      deploy/argocd/environments/stage/data-agent.yaml
+   |      deploy/argocd/environments/production/data-agent.yaml
    |      on branch master of the backend repo
-   v
-Argo CD, data-agent-stage: sees the new commit and syncs by itself       (after Part H)
-   v
-https://stage.gtrai.sec.samsung.net/data-agent runs the new version.     You test.
-
-
-You: button "Run workflow" of "Promote to production", in the backend repo
-   |   copies the tags of the stage file into    what the pencil did
-   |   deploy/argocd/environments/production/data-agent.yaml
    v
 You: Argo CD, data-agent-prod: REFRESH, DIFF, SYNC                       (stays by hand)
    v
 https://dice.gtrai.sec.samsung.net/data-agent runs the new version.
+
+
+Later, when stage should have the same version:
+
+You: button "Run workflow" of "Copy production to stage", in the backend repo
+   |   copies the tags of the production file into    what the pencil did
+   |   deploy/argocd/environments/stage/data-agent.yaml
+   v
+You: Argo CD, data-agent-stage: REFRESH, DIFF, SYNC                      (stays by hand)
+   v
+https://stage.gtrai.sec.samsung.net/data-agent runs the same version.
 ```
 
 ---
@@ -147,17 +172,15 @@ https://dice.gtrai.sec.samsung.net/data-agent runs the new version.
 | Word | Meaning |
 |---|---|
 | GitHub Actions | The part of GitHub that runs workflows. Every repo has a tab "Actions" for it |
-| Workflow | A text file in `.github/workflows/` that lists steps. This guide has two kinds: `Publish` and `Promote to production` |
+| Workflow | A text file in `.github/workflows/` that lists steps. This guide has two kinds: `Publish` and `Copy production to stage` |
 | Run | One execution of a workflow. Each run has a page with its steps and their output |
 | Step | One line of work in a run, for example "Build the image". Green tick: done. Red cross: failed, and the run stops there. Grey: left out on purpose |
 | Build machine (runner) | A machine of the company that executes the steps. A workflow names the kind it wants by labels. Here: `code-linux` and `code-xlarge`, the ones the defect agent uses |
 | Ready-made step (action) | A step somebody else wrote, used by name, for example `actions/checkout@v4` ("download the code") |
 | Repository secret | A key or password stored in a repo's settings, under a name. A workflow can use it, nobody can read it back, and GitHub replaces it by `***` in every output. Not the same thing as the Kubernetes Secret of the deploy guide, which lives in the cluster |
 | Token (personal access token) | A key that GitHub makes for your account. A program that shows it may do what the token allows, as you. Here: write a commit into the backend repo |
-| `Run workflow` | The button that starts a workflow by hand. It is on the "Actions" page, after you click the workflow's name in the left list |
+| `Run workflow` | The button that starts a workflow by hand. It is on the "Actions" page, after you click the workflow's name in the left list. Its box has a list of the repo's branches |
 | Summary | The first page of a run. The workflows of this guide write their result there |
-| Auto-sync | A switch of an Argo CD Application: sync by itself whenever Git changes, without the `SYNC` button |
-| Promote | Give production the version that stage has |
 | `[skip ci]` | Words in a commit message. They tell GitHub to start no workflow for that commit |
 | Image, tag, registry, values file, Sync | As in the deploy guide. This guide calls a values file a "settings file" as well |
 
@@ -172,22 +195,28 @@ known to work there.
 
 | | Defect agent | Data agent |
 |---|---|---|
-| Starts on | A push to `main` that changes code, or the button | A push to `master` that changes code, or the button |
+| Starts on | A push to `main` that changes code, or the button | The button only. Its box asks which branch to build |
 | Build machines | `[code-linux, code-xlarge]` | The same |
 | Ready-made steps | `actions/checkout@v4`, `code-actions/docker-setup-buildx-action@v3`, `code-actions/docker-login-action@v1`, `code-actions/docker-build-push-action@v5` | The same four, in the same versions |
 | Keys for the registry | Repository secrets `DOCKER_USERNAME`, `DOCKER_PASSWORD` | The same names |
 | Key for writing the tag | Repository secret `GITOPS_REPO_TOKEN` | The same name |
 | Tag | The date, then the commit | The same form, as in Part A |
-| Where the tag is written | `environments/stage/defect-studio.yaml` in its own repo for deployment files | `deploy/argocd/environments/stage/data-agent.yaml` in the backend repo |
-| Stage | Argo CD syncs by itself | The same, after Part H |
-| Production | A long workflow: it asks Argo CD what stage runs, builds the frontend again, makes a version number, commits, syncs through Argo CD, tests the address, and publishes releases in three repos | One button that copies the tags. You press `SYNC` yourself |
+| Where the tag is written | `environments/stage/defect-studio.yaml` in its own repo for deployment files | `deploy/argocd/environments/production/data-agent.yaml` in the backend repo |
+| Stage | Gets every build first. Argo CD syncs by itself | Gets what production has, with a second button. You press `SYNC` yourself |
+| Production | A long workflow: it asks Argo CD what stage runs, builds the frontend again, makes a version number, commits, syncs through Argo CD, tests the address, and publishes releases in three repos | `Publish` writes the tag for it directly. You press `SYNC` yourself |
 
-Four differences, each on purpose:
+Six differences, each on purpose:
 
+- **The order is the other way round.** The defect agent builds for stage and promotes to
+  production. The data agent builds for production and copies to stage. You asked for that
+  on 2026-12-08 (Decisions, point 5).
+- **Nothing starts on a push.** The defect agent builds on every push to `main`. That fits
+  a build that goes to stage. A build that goes to production should start only when a
+  person asks for it (Decisions, point 6).
 - **Production is simpler.** The defect agent's production workflow needs a key for Argo CD,
   a program downloaded from the company's file store, and a helper script in its repo. None
-  of that exists for the data agent, and each piece is something that can break. Copying
-  four lines and pressing `SYNC` needs none of it.
+  of that exists for the data agent, and each piece is something that can break. Writing
+  one line and pressing `SYNC` needs none of it.
 - **The image is looked into before it is pushed**, as you did by hand in Part A. The defect
   agent's `Publish Backend` pushes without looking.
 - **A switch the defect agent has is left out.** Its workflow stops at once unless a
@@ -195,32 +224,31 @@ Four differences, each on purpose:
   copy of the repo elsewhere. The data agent's files reach the same without a setting: on
   `github.com` the job is skipped.
 - **The settings files are in a code repo.** For the defect agent they are in a repo of their
-  own. For the data agent the backend's workflow writes into the repo it lives in, so it must
-  not start itself again. Decisions, point 6 says how that is prevented.
+  own. For the data agent the backend's workflow writes into the repo it lives in.
 
 ---
 
 ## What you do today and what you will do
 
-For one new version of one program, from the code change to production:
+For one new version of one program, from the code change to production and then to stage:
 
 | | Today | After this guide |
 |---|---|---|
-| 1 | Push the code to the company repo | Push the code to the company repo |
-| 2 | Log in on `10.240.35.180`, `git pull` in the code folder | Nothing |
+| 1 | Push the code to the company repo | Push the code to the company repo, to any branch |
+| 2 | Log in on `10.240.35.180`, `git pull` in the code folder | Press `Run workflow` of `Publish` and choose the branch |
 | 3 | The pieces of A2, A3, A4 or A5: prepare, build, look, push | Nothing. `Publish` does them |
-| 4 | Write the tag down. Put it into the stage file on `master` with the pencil | Nothing. `Publish` writes it |
-| 5 | Argo CD, `data-agent-stage`: `REFRESH`, `DIFF`, `SYNC` | Nothing. Argo CD syncs stage by itself |
-| 6 | Test on stage | Test on stage |
-| 7 | Put the same tag into the production file on `master` with the pencil | Press `Run workflow` of `Promote to production` |
-| 8 | Argo CD, `data-agent-prod`: `REFRESH`, `DIFF`, `SYNC` | The same. This stays by hand |
+| 4 | Write the tag down. Put it into the production file on `master` with the pencil | Nothing. `Publish` writes it |
+| 5 | Argo CD, `data-agent-prod`: `REFRESH`, `DIFF`, `SYNC` | The same. This stays by hand |
+| 6 | Test on production | Test on production |
+| 7 | For stage: put the same tag into the stage file on `master` with the pencil | Press `Run workflow` of `Copy production to stage` |
+| 8 | Argo CD, `data-agent-stage`: `REFRESH`, `DIFF`, `SYNC` | The same. This stays by hand |
 
-Steps 2 to 5 run without you. I cannot say how long they take before the first run. The
+Steps 3 and 4 run without you. I cannot say how long they take before the first run. The
 build is the long part, and the build machines are not the server.
 
 What does not change: the chart, the two settings files and their place, the two Argo CD
-Applications, the Kubernetes Secrets, the doors, the databases. A changed setting is still a
-line you change on `master` with the pencil.
+Applications and the way they are synced, the Kubernetes Secrets, the doors, the databases.
+A changed setting is still a line you change on `master` with the pencil.
 
 ---
 
@@ -230,14 +258,14 @@ line you change on `master` with the pencil.
 |---|---|
 | The four repos | The backend repo `GT8-AutomationVision/cosmo-data-agent-backend`, and the repos of the frontend, the MongoDB MCP server and the Milvus MCP server on the company GitHub |
 | Workflow `Publish` | One in each of the four repos, as the file `.github/workflows/publish.yaml` |
-| Workflow `Promote to production` | Only in the backend repo, as the file `.github/workflows/promote-production.yaml` |
+| Workflow `Copy production to stage` | Only in the backend repo, as the file `.github/workflows/copy-to-stage.yaml` |
 | The script that writes tags | `deploy/ci/set_image_tag.py`, on branch `master` of the backend repo. All five workflows use that one copy |
 | Repository secrets, in each of the four repos | `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `GITOPS_REPO_TOKEN` |
 | Build machines | The labels `code-linux` and `code-xlarge` |
-| File that `Publish` changes | `deploy/argocd/environments/stage/data-agent.yaml`, and in it one `tag:` line |
-| File that `Promote to production` changes | `deploy/argocd/environments/production/data-agent.yaml`, and in it up to four `tag:` lines |
+| File that `Publish` changes | `deploy/argocd/environments/production/data-agent.yaml`, and in it one `tag:` line |
+| File that `Copy production to stage` changes | `deploy/argocd/environments/stage/data-agent.yaml`, and in it up to four `tag:` lines |
 | Who makes these commits | The name `data-agent-ci`. It is only a name on the commit. The commit is pushed with your token |
-| Their messages | `[deploy] stage backend image 2026.12.08-1a2b3c4 [skip ci]` and `[deploy] production gets the stage version of: all [skip ci]` |
+| Their messages | `[deploy] production backend image 2026.12.08-1a2b3c4 from branch master [skip ci]` and `[deploy] stage gets the production version of: all [skip ci]` |
 | Tag of an image | The date in Korea, a hyphen, the first seven characters of the commit: `2026.12.08-1a2b3c4` |
 | Registry and image names | Unchanged: `dice-docker-local.bart.sec.samsung.net/` with `cosmo-data-agent-backend`, `cosmo-data-agent-frontend`, `cosmo-mongodb-mcp-server`, `cosmo-milvus-mcp-server` |
 | Argo CD Applications | Unchanged: `data-agent-stage` and `data-agent-prod` |
@@ -257,7 +285,7 @@ Where the six files are on this PC, and where each one goes:
 |---|---|---|
 | `deploy/ci/set_image_tag.py` | Backend repo | `deploy/ci/set_image_tag.py`, the same path |
 | `deploy/github-actions/backend/publish.yaml` | Backend repo | `.github/workflows/publish.yaml` |
-| `deploy/github-actions/backend/promote-production.yaml` | Backend repo | `.github/workflows/promote-production.yaml` |
+| `deploy/github-actions/backend/copy-to-stage.yaml` | Backend repo | `.github/workflows/copy-to-stage.yaml` |
 | `deploy/github-actions/frontend/publish.yaml` | Frontend repo | `.github/workflows/publish.yaml` |
 | `deploy/github-actions/mongodb-mcp/publish.yaml` | Repo of the MongoDB MCP server | `.github/workflows/publish.yaml` |
 | `deploy/github-actions/milvus-mcp/publish.yaml` | Repo of the Milvus MCP server | `.github/workflows/publish.yaml` |
@@ -271,10 +299,11 @@ and nothing else. If a file there and its copy here ever differ, the one in
 
 ## Decisions I made, and why
 
-One way again, not a list of options.
+One way again, not a list of options. Point 5 is yours: you asked for it on 2026-12-08.
+Points 6, 9 and 10 follow from it.
 
 1. **One workflow per repo, with the same name and the same steps.** `Publish` in each of the
-   four repos. The three Python ones differ only in a few lines with names. A push to one
+   four repos. The three Python ones differ only in a few lines with names. One press in one
    repo builds that one image and changes that one tag. The other three programs are not
    touched and not restarted.
 
@@ -298,24 +327,27 @@ One way again, not a list of options.
 4. **A tag that is in the registry is not built again.** The deploy guide has the rule that a
    tag is never reused for other content. If the same commit was built on the same day
    already, `Publish` skips the build and only writes the tag. That is what happens when you
-   press `Re-run jobs` on a run, or the button twice in one of the three other repos. In the
-   backend repo the button builds every time, because each run ends with a commit to
-   `master`, and the next run then sees a new commit. That costs a few minutes and harms
+   press `Re-run jobs` on a run, or the button twice for the same branch. One exception:
+   branch `master` of the backend repo. Each run ends with a commit to that branch, so the
+   next run there sees a new commit and builds again. That costs a few minutes and harms
    nothing.
 
-5. **`Publish` writes into the stage file only.** It never touches the production file. A
-   push to `master` can therefore not change production, whatever it contains.
+5. **Production first.** `Publish` writes into the production file and never touches the
+   stage file. Stage gets a version only as a copy of what the production file has
+   (point 10). So a version is not tried on stage before production gets it. Three things
+   stand in for that test: the look into the image (point 3), the `DIFF` you see before you
+   press `SYNC` (point 9), and the short way back ([Going back](#going-back)). For a change
+   you do not trust there is still a way to let stage run it first:
+   [The new version on stage before production](#the-new-version-on-stage-before-production).
 
-6. **The backend's workflow cannot start itself again.** It writes a commit into the repo it
-   lives in, and a push to `master` is what starts it. Two things stop the circle, each one
-   enough on its own:
-   - A push that changes only files under `deploy/` starts no build. That is the line
-     `'deploy/**'` in the workflow file. Do not remove it.
-   - The commit message ends with `[skip ci]`, which tells GitHub to start no workflow for
-     it.
+6. **Nothing starts by itself.** `Publish` has one trigger, its button. In the first version
+   of this guide it also started on every push to `master`. With production first that would
+   put a new production version into Git with every push, and the next `SYNC` on
+   `data-agent-prod`, pressed for any reason, would take it along. Now a version reaches the
+   production file only when a person pressed the button for it.
 
-   The same first rule means that your own edits with the pencil in `deploy/argocd/` start no
-   build either. Neither does a change that touches only `docs/`, `tests/` or `.md` files.
+   The commits of `data-agent-ci` end with `[skip ci]` all the same. No workflow starts on a
+   push today, so the words do nothing. They are there for the day one does.
 
 7. **One small script writes the tags, and all five workflows use it.** It is
    `deploy/ci/set_image_tag.py`, on `master` of the backend repo. It changes the `tag:` line
@@ -323,28 +355,27 @@ One way again, not a list of options.
    keeps such a script inside each workflow file. With five workflows that would be five
    copies to keep equal.
 
-8. **Stage is synced by Argo CD itself.** The deploy guide kept stage by hand "so that nothing
-   happens before you press the button". That was right for the first deployment. Now it is
-   the last click between a push and a test, and it decides nothing: stage is the place for
-   trying. The defect agent's stage works the same way. Two switches beside it stay off:
-   Argo CD does not delete objects by itself, and it does not undo changes made by hand in
-   the cluster.
+8. **The button builds the branch you choose.** The box of `Run workflow` has a list of the
+   repo's branches, with `master` preselected. `Publish` builds the one you choose. The
+   run's summary and the commit message name the branch, so the history of the production
+   file says what production got and where it came from.
+   [What to know about branches](#what-to-know-about-branches) has the rest.
 
-   The price: with this switch on, `master` is live for stage. A change to the chart on
-   `master` reaches stage within minutes, not at the next Sync you choose. If you would
-   rather keep pressing `SYNC` on stage, leave Part H out. Everything else works the same.
+9. **Both Syncs stay with a person.** The buttons in GitHub change Git only. Between a button
+   and its `SYNC` you see in `DIFF` exactly what will change, and nothing happens until you
+   press `SYNC`. A new backend interrupts running answers for about a minute (deploy guide,
+   Decisions, point 8), so the moment should be yours to choose. The first version of this
+   guide let stage sync by itself. That is gone: stage now changes only after you pressed
+   its button, and one `SYNC` behind it is no burden.
 
-9. **Production keeps two actions by a person**: the button in GitHub, and `SYNC` in Argo CD.
-   The button changes Git only. Between the two you see in `DIFF` exactly what will change,
-   and nothing happens until you press `SYNC`. A new backend interrupts running answers for
-   about a minute (deploy guide, Decisions, point 8), so the moment should be yours to choose.
+10. **The stage button copies from production. It does not take a tag you type.** What goes
+    to stage is what the production file says. It refuses to move stage to an older version:
+    if the date in a production tag is earlier than the date in the stage tag, it stops and
+    changes nothing. A tick box overrides that for the case that you go back on purpose.
 
-10. **The production button copies from stage. It does not take a tag you type.** What goes
-    to production is what stage runs, so it is what you tested. It also refuses to move
-    production to an older version: if the date in a stage tag is earlier than the date in
-    the production tag, it stops and changes nothing. A tick box overrides that for the case
-    that you go back on purpose. Today this protection would fire, because stage is on
-    2026-12-02 and production on 2026-12-07. After Parts F and G stage is the newer one.
+    It copies from the file, not from the cluster. If `Publish` ran and you have not pressed
+    `SYNC` on `data-agent-prod` since, the file is ahead of what production runs, and stage
+    gets that newer version.
 
 11. **The keys.** Three repository secrets with the names the defect agent uses. The one that
     writes the tag is a personal access token of your account, as you may have made one for
@@ -352,9 +383,9 @@ One way again, not a list of options.
     [What is still open](#what-is-still-open-after-this): it ends on a date, and it can do
     more than this job needs.
 
-12. **The workflows run no tests.** They build what is on `master`. Running `pytest` first
-    would be a good next step, but one test of the backend fails today for a reason that has
-    nothing to do with deploying, and it would block every build.
+12. **The workflows run no tests.** They build what is on the branch you choose. Running
+    `pytest` first would be a good next step, but one test of the backend fails today for a
+    reason that has nothing to do with deploying, and it would block every build.
 
 13. **Nothing is taken away.** Building by hand as in Part A still works, and so does the
     pencil. A tag is a tag, whoever wrote it.
@@ -366,14 +397,19 @@ One way again, not a list of options.
 Each takes a few minutes. They are about permissions and about what is committed, which are
 the two things I cannot see from here.
 
-**Results:** none yet.
+**Results:** Checks 9 to 11 reported on 2026-12-08.
 
 | Check | Result |
 |---|---|
-| 9. The four repos | |
-| 10. The build machines | |
-| 11. The registry keys | |
-| 12. Is everything committed? | |
+| 9. The four repos | 2026-12-08: all four have the tabs "Actions" and "Settings". The branch is `master` in all four |
+| 10. The build machines | Open. What you sent is the start page of the tab "Actions" of the backend repo ("Select a workflow to get started"). It says that Actions is switched on and that the repo has no workflow yet. It says nothing about build machines. F3 is the proof either way, so go on |
+| 11. The registry keys | 2026-12-08: no organization secrets in any of the four repos. You stored `DOCKER_USERNAME`, `DOCKER_PASSWORD` and `GITOPS_REPO_TOKEN` as repository secrets in all four. Part E is done, except for the date of the token: see below |
+| 12. Is everything committed? | Not reported yet |
+
+**The token ends on 2026-12-08, as you wrote its date.** If that is right, the step "Write the
+tag into the production settings" turns red from the next day on, in every run. Before F3,
+make a token with a later date (E2) and put it into the four repos in place of the old one
+([The token ran out](#the-token-ran-out), steps 1 and 2).
 
 ### Check 9. Do the four repos have Actions, and may you change their settings?
 
@@ -393,9 +429,8 @@ Open each of the four repos on the company GitHub and fill in this table:
 - **No tab "Settings":** you can change the code but not the settings, so you cannot store
   keys (Part E). Somebody who has the tab has to do Part E for that repo, or make you an
   admin of it.
-- **The branch name:** the three `Publish` files for the other repos start on a push to
-  `master` or to `main`, whichever the repo has. If a repo's branch has another name, tell
-  me, or change the two lines under `branches:` in its file.
+- **The branch name:** it is the branch a new workflow file is put on (Part G), and the one
+  that is preselected in the box of `Run workflow`.
 
 ### Check 10. May these repos use the company's build machines?
 
@@ -474,14 +509,14 @@ How to read it:
 
 ## Part E: the keys
 
-`Publish` needs three keys, and `Promote to production` needs the third of them. They are
+`Publish` needs three keys, and `Copy production to stage` needs the third of them. They are
 stored as repository secrets, in each of the four repos, under the same three names.
 
 | Name | What it is | Who uses it |
 |---|---|---|
 | `DOCKER_USERNAME` | The user name for the registry | `Publish`, to push the image |
 | `DOCKER_PASSWORD` | The key for the registry | `Publish`, to push the image |
-| `GITOPS_REPO_TOKEN` | A token that may write into the backend repo | `Publish` and `Promote to production`, to change a tag in Git |
+| `GITOPS_REPO_TOKEN` | A token that may write into the backend repo | `Publish` and `Copy production to stage`, to change a tag in Git |
 
 **How to store a repository secret.** In the repo: "Settings", "Secrets and variables",
 "Actions", the button "New repository secret". Type the name exactly as in the table, paste
@@ -525,7 +560,7 @@ That account has pushed all four images before (2026-12-02), so it may write to 
 3. Press "Generate token" and copy it. GitHub shows it only once.
 
 Write the date on which it ends into your calendar. On that day every `Publish` and the
-production button stop working until you make a new one
+stage button stop working until you make a new one
 ([The token ran out](#the-token-ran-out)).
 
 The token is a key to every repo you can change. Do not put it into a file, a chat or a
@@ -549,7 +584,7 @@ Nothing runs yet. A secret does nothing until a workflow asks for it.
 
 ## Part F: the backend repo
 
-Three files go into the backend repo. Two in this part, the third in Part I.
+Three files go into the backend repo. Two in this part, the third in Part H.
 
 **How to add a file on the company GitHub without Git commands.** On the repo's web page,
 with branch `master` selected: "Add file", "Create new file". Type the whole path into the
@@ -581,16 +616,20 @@ grey box, or from the file on this PC, and do not let an editor change the inden
 The name starts with a dot: `.github`.
 
 **You should see:** on the tab "Actions", a workflow named `Publish` in the list on the left.
-No run has started, because adding a file under `.github/` does not count as a code change.
+No run has started. This workflow never starts by itself.
 
 If the page shows a red message about the file instead, a line lost its indentation while
 pasting. Open the file with the pencil and compare it with the appendix.
 
 ### F3. The first run, with the button
 
+This run ends with a new tag in the production settings file. Production itself does not
+change before you press `SYNC` in F5.
+
 1. Tab "Actions". Click `Publish` in the list on the left.
-2. On the right, press `Run workflow`. A small box opens. Leave the branch on `master` and
-   press the green `Run workflow` in the box.
+2. On the right, press `Run workflow`. A small box opens. It has one field, "Use workflow
+   from", with a list of the repo's branches. Leave it on `master` and press the green
+   `Run workflow` in the box.
 3. After a few seconds a new line appears in the list, with a yellow circle. Click it, then
    click the box `publish`.
 
@@ -603,7 +642,7 @@ ten minutes, see Check 10.
 |---|---|---|
 | Set up job | GitHub's own first line, once a build machine has taken the job | |
 | Check the keys | Looks whether the three secrets exist | It names the missing one. Part E |
-| Get the code | Downloads the commit of `master` | |
+| Get the code | Downloads the newest commit of the branch you chose | |
 | Name the image | Makes the tag and prints it | |
 | Set up the builder | Starts the build program | |
 | Log in to the registry | `docker login` with the two registry keys | The keys are wrong. E1 |
@@ -612,15 +651,18 @@ ten minutes, see Check 10.
 | Build the image | `docker build`. The longest step | See [If something goes wrong](#if-something-goes-wrong) |
 | Look into the image | Reads the `config.yaml` inside and looks for the folder `tests` | The message says which of the two |
 | Push the image | `docker push` | The account may not write. E1 |
-| Write the tag into the stage settings | Changes the `tag:` line under `backend:` and commits it to `master` | `GITOPS_REPO_TOKEN`. E2, E3 |
+| Write the tag into the production settings | Changes the `tag:` line under `backend:` in the production file and commits it to `master` | `GITOPS_REPO_TOKEN`. E2, E3 |
 | Tidy up the build machine | Removes the image and the working copy from the build machine | |
 
 At the end the circle of the run is green. Click "Summary" at the top left of the run. Under
-the heading "Stage" it shows the image and one line such as:
+the heading "Production settings file" it shows the branch, the image and one line such as:
 
 ```
-backend     2026.12.02-381ad3b -> 2026.12.08-1a2b3c4
+backend     2026.12.07-f95e755 -> 2026.12.08-1a2b3c4
 ```
+
+On the left is what production has, on the right the new tag. Below it the summary says that
+nothing has changed in the cluster yet.
 
 Two things that are normal:
 
@@ -631,48 +673,58 @@ Two things that are normal:
   about the ready-made steps. They are not errors.
 
 If a step is red, click it. Its last lines say why. Nothing was written to Git unless the
-step "Write the tag into the stage settings" is green, so a failed run leaves stage and
-production exactly as they were. After the cause is fixed, press `Re-run jobs` at the top
-right of the run (on some versions `Re-run all jobs`).
+step "Write the tag into the production settings" is green, so a failed run leaves
+production and stage exactly as they were. After the cause is fixed, press `Re-run jobs` at
+the top right of the run (on some versions `Re-run all jobs`).
 
 ### F4. Look at what the run did
 
 1. The backend repo, tab "Code", then the link with the number of commits. The newest commit
-   on `master` is `[deploy] stage backend image <tag> [skip ci]`.
-2. Open `deploy/argocd/environments/stage/data-agent.yaml`. Under `backend:` the line `tag:`
-   has the new tag. The button "History" on the file's page lists the commit, and a click on
-   it shows that one line changed and nothing else.
-3. Tab "Actions". There is no second run of `Publish`. The commit of step 1 did not start
-   one.
+   on `master` is `[deploy] production backend image <tag> from branch master [skip ci]`.
+2. Open `deploy/argocd/environments/production/data-agent.yaml`. Under `backend:` the line
+   `tag:` has the new tag. The button "History" on the file's page lists the commit, and a
+   click on it shows that one line changed and nothing else.
+3. Tab "Actions". There is no second run of `Publish`.
 
 **You should see** all three. If a second run did start, tell me before you go on.
 
-### F5. Bring it to stage by hand, this once
+### F5. Sync production and test it
 
-Argo CD, `data-agent-stage`: `REFRESH`. The tile turns `OutOfSync`. Press `DIFF`.
+This is the first image that was not built on the server, and production is the first place
+that runs it. Two things before you press `SYNC`:
+
+- **Write down the tag that production has now.** It is the left one in the summary line of
+  F3, for example `2026.12.07-f95e755`. It is the tag you put back if something is wrong.
+- **If you would rather see this first image on stage before production runs it:** do H1
+  now, then follow
+  [The new version on stage before production](#the-new-version-on-stage-before-production),
+  and come back.
+
+Argo CD, `data-agent-prod`: `REFRESH`. The tile turns `OutOfSync`. Press `DIFF`.
 
 **You should see** the image line of the Deployment `data-agent-backend` with the old and
-the new tag.
+the new tag, and nothing else. If `DIFF` shows more, something else changed on `master`
+since the last production Sync. Read it before you go on.
 
-**`DIFF` may show more than that.** It shows everything that changed on `master` since stage
-was synced the last time. If that was before 2026-12-03, it includes the `nodeSelector`
-lines you added for `gpu08`. This Sync then also moves all nine stage pods to `gpu08`, next
-to the nine of production. The two Milvus pods together ask for 24 GiB of memory there. I
-said this on 2026-12-03 as well. If you do not want it now, stop here and tell me.
-
-Press `SYNC`, then `SYNCHRONIZE`.
+Choose the moment: the backend is replaced, and answers that are being written are cut for
+about a minute. Then `SYNC`, `SYNCHRONIZE`.
 
 **You should see:** the backend pod is replaced, and after a minute or two the tile is
-`Synced` and `Healthy`. Open `https://stage.gtrai.sec.samsung.net/data-agent`, log in, and
-ask one question. This is the first image that was not built on the server, so this small
-test is worth doing.
+`Synced` and `Healthy`. Open `https://dice.gtrai.sec.samsung.net/data-agent`, log in, and ask
+one question that needs MongoDB and one that needs Milvus (deploy guide, D9).
+
+If something is wrong, go back first and look for the cause afterwards:
+[Going back](#going-back).
 
 ---
 
 ## Part G: the other three repos
 
-One file per repo. It goes onto the branch you wrote down in Check 9. The path to type is
-the same in all three: `.github/workflows/publish.yaml`.
+One file per repo. It goes onto `master`, the branch all three have (Check 9). The path to
+type is the same in all three: `.github/workflows/publish.yaml`.
+
+Do one repo at a time: add the file, run it, sync production, test. Then the next repo. If
+something is wrong after a Sync, you then know which image it was.
 
 ### G1. Frontend
 
@@ -690,8 +742,11 @@ the frontend builds straight from its own folder. Its step "Look into the image"
 `frontend`.
 
 In the **backend** repo there is a new commit on `master`:
-`[deploy] stage frontend image <tag> [skip ci]`. The frontend's tag is written into the
-backend repo because that is where the settings files are.
+`[deploy] production frontend image <tag> from branch master [skip ci]`. The frontend's tag
+is written into the backend repo because that is where the settings files are.
+
+Then sync and test as in F5: `data-agent-prod`, `REFRESH`, `DIFF`, `SYNC`. `DIFF` shows one
+image line, the frontend's. After the Sync, open the page and log in.
 
 ### G2. MongoDB MCP server
 
@@ -704,7 +759,9 @@ backend repo because that is where the settings files are.
 Start it as in F3.
 
 **You should see:** a green run, and in the backend repo the commit
-`[deploy] stage mongodbMcp image <tag> [skip ci]`.
+`[deploy] production mongodbMcp image <tag> from branch master [skip ci]`.
+
+Then sync as in F5, and ask one question that needs MongoDB.
 
 ### G3. Milvus MCP server
 
@@ -717,146 +774,85 @@ Start it as in F3.
 Start it as in F3.
 
 **You should see:** a green run, and in the backend repo the commit
-`[deploy] stage milvusMcp image <tag> [skip ci]`.
+`[deploy] production milvusMcp image <tag> from branch master [skip ci]`.
+
+Then sync as in F5, and ask one question that needs Milvus.
 
 The code of the two MCP servers may not have changed since 2026-12-02. The run builds them
 anyway, because the date in the tag is new. That is wanted here: afterwards all four images
-on stage come from the build machines.
-
-### G4. Sync stage and test it
-
-Argo CD, `data-agent-stage`: `REFRESH`, `DIFF`, `SYNC`.
-
-**You should see:** in `DIFF` three image lines, for the frontend and the two MCP servers.
-After the Sync the three pods are replaced and the tile is `Synced` and `Healthy`.
-
-Then run the stage test of the deploy guide, C8. All four programs on stage are now images
-that GitHub built, so this test is what tells you that they are as good as the ones built by
-hand. Do not go on to Part I before it passes.
+in production come from the build machines, and you know that each of the four buttons
+works before the day you need it.
 
 ---
 
-## Part H: stage follows by itself
+## Part H: stage with one button
 
-Until here you pressed `SYNC` on stage after every run. This part removes that click.
+Stage still has the four tags of 2026-12-02. This part gives it what production has.
 
-Do H1 while the tile `data-agent-stage` says `Synced`. If it says `OutOfSync` at that moment,
-Argo CD syncs whatever is waiting as soon as you press the button.
-
-### H1. Switch it on
-
-1. Argo CD, open `data-agent-stage`.
-2. Press `DETAILS` in the row of buttons at the top. On an older Argo CD it is `APP DETAILS`.
-3. Scroll down to `SYNC POLICY` and press `ENABLE AUTO-SYNC`. Confirm.
-4. Two more lines appear, `PRUNE RESOURCES` and `SELF HEAL`. Leave both off: do not press
-   their buttons.
-
-**You should see:** `SYNC POLICY` says `AUTOMATED`, and the button now says
-`DISABLE AUTO-SYNC`. Nothing else changes, because stage was `Synced`.
-
-What the two switches you left off would do:
-
-| Switch | On would mean | Why it stays off |
-|---|---|---|
-| `PRUNE RESOURCES` | Argo CD deletes an object from the cluster as soon as it is gone from Git | A deletion should never happen without you looking |
-| `SELF HEAL` | Argo CD undoes every change made by hand in the cluster within minutes | A change by hand, for example a restart or a test, should stay until the next commit |
-
-### H2. Write it into the Application file
-
-The Application lives in Argo CD because you pasted it (C2). The file in Git is only the
-record of its text. Make the record say the same, with the pencil on `master`, in
-`deploy/argocd/applications/data-agent-stage.yaml`. The last three lines become five:
-
-```yaml
-  syncPolicy:
-    automated:
-      prune: false
-      selfHeal: false
-    syncOptions:
-      - CreateNamespace=false
-```
-
-This edit starts no build and changes nothing in the cluster.
-
-### H3. The proof is your next push
-
-Nothing to do now. With the next code change that you push to `master` of any of the four
-repos, **you should see**, without pressing anything:
-
-1. A run of `Publish` appears on that repo's tab "Actions" and turns green.
-2. A commit by `data-agent-ci` appears on `master` of the backend repo.
-3. Within about three minutes `data-agent-stage` turns `OutOfSync`, then syncs by itself,
-   and the pod of that program is replaced.
-
-Argo CD looks at Git every three minutes unless it was set up otherwise. `REFRESH` makes it
-look at once.
-
----
-
-## Part I: production with one button
-
-### I1. Add the workflow `Promote to production`
+### H1. Add the workflow `Copy production to stage`
 
 | | |
 |---|---|
 | Repo | Backend, branch `master` |
-| Path to type | `.github/workflows/promote-production.yaml` |
-| Content | [`deploy/github-actions/backend/promote-production.yaml`](#deploygithub-actionsbackendpromote-productionyaml) |
+| Path to type | `.github/workflows/copy-to-stage.yaml` |
+| Content | [`deploy/github-actions/backend/copy-to-stage.yaml`](#deploygithub-actionsbackendcopy-to-stageyaml) |
 
 **You should see:** on the tab "Actions" of the backend repo, a second workflow in the list
-on the left, `Promote to production`. It never starts by itself.
+on the left, `Copy production to stage`. It never starts by itself.
 
-### I2. Press the button
+### H2. Press the button
 
-Only after the stage test of G4 has passed.
-
-1. Backend repo, tab "Actions", `Promote to production`, `Run workflow`.
-2. The box has two fields:
+1. Backend repo, tab "Actions", `Copy production to stage`, `Run workflow`.
+2. The box has three fields:
 
    | Field | Value |
    |---|---|
-   | Which programs get the version that stage has | `all` |
+   | Use workflow from | Leave it on `master` |
+   | Which programs get the version that production has | `all` |
    | Allow going back to an older version | Leave it empty |
 
 3. Press the green `Run workflow`, wait for the green circle, and open the run's "Summary".
 
-**You should see**, under "Production settings file", four lines such as:
+**You should see**, under "Stage settings file", four lines such as:
 
 ```
-backend     2026.12.07-f95e755 -> 2026.12.08-1a2b3c4
-frontend    2026.12.07-d191b68 -> 2026.12.08-5d6e7f8
+backend     2026.12.02-381ad3b -> 2026.12.08-1a2b3c4
+frontend    2026.12.02-2fa7b86 -> 2026.12.08-5d6e7f8
 mongodbMcp  2026.12.02-eb4632d -> 2026.12.08-9a8b7c6
 milvusMcp   2026.12.02-6e0f676 -> 2026.12.08-0f1e2d3
 ```
 
-On the left is what production had, on the right what stage has. On `master` there is a new
-commit, `[deploy] production gets the stage version of: all [skip ci]`.
+On the left is what stage had, on the right what the production file says. On `master` there
+is a new commit, `[deploy] stage gets the production version of: all [skip ci]`.
 
 Nothing has changed in the cluster. The workflow changed one file in Git and ended.
 
+The button copies what the production **file** says. If `Publish` ran and you have not
+pressed `SYNC` on `data-agent-prod` since, the file is ahead of what production runs, and
+stage gets that newer version.
+
 If the run is red and the summary says "Nothing was changed", read the lines below it. The
-usual reason: a stage tag is older than the production tag. That program was not published
-to stage yet (Part F or G), or stage was put back on purpose.
+usual reason: a production tag is older than the stage tag, because a newer one was put on
+stage by hand.
 
-### I3. Sync production
+### H3. Sync stage
 
-Argo CD, `data-agent-prod`: `REFRESH`, then `DIFF`.
+Argo CD, `data-agent-stage`: `REFRESH`, then `DIFF`.
 
-**You should see** four image lines and nothing else. If `DIFF` shows more, something else
-changed on `master` since the last production Sync. Read it before you go on.
+**You should see** four image lines.
 
-Choose the moment: the backend is replaced, and answers that are being written are cut for
-about a minute. Then `SYNC`, `SYNCHRONIZE`.
+**This first time `DIFF` may show more than that.** It shows everything that changed on
+`master` since stage was synced the last time. If that was before 2026-12-03, it includes
+the `nodeSelector` lines you added for `gpu08`. This Sync then also moves all nine stage pods
+to `gpu08`, next to the nine of production. The two Milvus pods together ask for 24 GiB of
+memory there. I said this on 2026-12-03 as well. If you do not want it now, stop here and
+tell me.
 
-**You should see:** the four pods are replaced, and the tile is `Synced` and `Healthy`.
+Press `SYNC`, then `SYNCHRONIZE`.
 
-### I4. Test production
-
-Open `https://dice.gtrai.sec.samsung.net/data-agent`, log in, and ask one question that
-needs MongoDB and one that needs Milvus (deploy guide, D9).
-
-If something is wrong, go back first and look for the cause afterwards:
-[Going back](#going-back).
+**You should see:** the pods are replaced, and after a few minutes the tile is `Synced` and
+`Healthy`. Open `https://stage.gtrai.sec.samsung.net/data-agent`, log in, and ask one
+question.
 
 ---
 
@@ -864,38 +860,107 @@ If something is wrong, go back first and look for the cause afterwards:
 
 ### A new version
 
-1. Push the code to `master` of the repo of that program. If the repo's branch is `main`, to
-   `main`.
-2. Wait for the green circle on the repo's tab "Actions". A few minutes later stage runs it.
-3. Test on stage.
-4. Backend repo, "Actions", `Promote to production`, `Run workflow`. Choose the program, or
-   `all`.
+1. Push the code to the company repo of that program. Any branch.
+2. In that repo: tab "Actions", click `Publish` in the list on the left, press
+   `Run workflow`.
+3. In the box, open the list under "Use workflow from" and choose the branch. `master` is
+   preselected.
+4. Press the green `Run workflow` and wait for the green circle.
 5. Argo CD, `data-agent-prod`: `REFRESH`, `DIFF`, `SYNC`.
+6. Test on production.
 
-Choosing `all` in step 4 is always safe: a program whose tag is the same on stage and in
-production is reported as `unchanged` and its pod is not touched.
+One press deploys one program. If a change needs two repos, for example the backend and the
+frontend, press the button in both, wait for both green circles, and press `SYNC` once.
+
+For stage, whenever it should have what production has: backend repo, "Actions",
+`Copy production to stage`, `Run workflow`, then `SYNC` on `data-agent-stage`. Choosing `all`
+in its box is always safe: a program whose tag is the same in both files is reported as
+`unchanged` and its pod is not touched.
+
+### Which repo has which button
+
+Each program is deployed from its own repo. The button `Publish` builds the code of the repo
+it is in, and no other.
+
+| You want to deploy | Go to | Button |
+|---|---|---|
+| The backend | The backend repo, `GT8-AutomationVision/cosmo-data-agent-backend` | `Publish` |
+| The frontend | The frontend repo | `Publish` |
+| The MongoDB MCP server | The repo of the MongoDB MCP server | `Publish` |
+| The Milvus MCP server | The repo of the Milvus MCP server | `Publish` |
+| Stage: give it what production has, for one program or for all four | The backend repo | `Copy production to stage` |
+
+The four `Publish` buttons have the same name and look the same. What tells them apart is
+the repo you are in, so look at the repo's name at the top of the page before you press. The
+list of branches in the box is the list of that repo. A branch with the same name in another
+repo is another branch.
+
+Two things are in one place for all four programs, whichever repo you pressed the button in:
+
+- **The tag is written into the backend repo.** The settings files are there, under
+  `deploy/argocd/environments/`. So every run ends with a commit on `master` of the backend
+  repo, also a run in the frontend repo or in the repo of an MCP server. The message of the
+  commit names the program.
+- **Argo CD has one Application for all four programs:** `data-agent-prod` for production
+  and `data-agent-stage` for stage. One `SYNC` there takes along every tag that changed since
+  the last one.
+
+### What to know about branches
+
+- **Every run names its branch.** Its line in the list of runs carries the branch, its
+  summary shows it, and so does the commit in the backend repo, for example
+  `[deploy] production backend image 2026.12.09-4c5d6e7 from branch feat/new-search [skip ci]`.
+  The seven characters at the end of the tag are the newest commit of that branch. To see
+  later what production got and from which branch: open the production file on the backend
+  repo's web page and press "History".
+- **The branch must contain the workflow file.** GitHub takes
+  `.github/workflows/publish.yaml` from the branch you choose, not from `master`. A branch
+  that was made from `master` after F2 has the file (in the other three repos: after
+  Part G). An older branch has not. The box then shows a message that the workflow does not
+  exist on this branch, and no green button. Merge `master` into the branch and push it.
+  Nothing else has to be on the branch: the script and the settings files are always read
+  from `master` of the backend repo.
+- **Only the image comes from the branch.** The chart and the settings files under
+  `deploy/argocd/` are read from `master`, by the workflow and by Argo CD. A change to them
+  on the branch has no effect. If the code of the branch needs a new setting, that line has
+  to be on `master`, put there with the pencil ([A changed setting](#a-changed-setting)).
+- **Production holds one version of each program.** The next run of `Publish` for the same
+  program replaces it, whichever branch that run builds. So if production runs a working
+  branch and you then publish `master` before that branch is merged, the work of the branch
+  is gone from production.
+- **Nothing checks the branch.** The button builds what is on it, tested or not
+  (Decisions, point 12).
 
 ### What starts a build, and what does not
 
-For the backend repo:
+Only the button `Run workflow` of `Publish` starts a build. A push starts nothing, to
+`master` or to any other branch, whatever it changes. Neither does an edit with the pencil
+or a commit of `data-agent-ci`.
 
-| You push to `master` | Result |
-|---|---|
-| Only files under `deploy/`, `docs/`, `tests/` or `.github/`, or only `.md` files | Nothing runs |
-| Anything else: program code, a requirements file, the `Dockerfile` | `Publish` runs |
-| Both kinds in one push | `Publish` runs |
-| Anything, to another branch | Nothing runs |
+To build again without a code change, press the button again. If the same commit was built
+on the same day already, the run skips the build and only writes the tag (Decisions,
+point 4).
 
-For the two MCP servers the list of things that start nothing is the same without `deploy/`.
-For the frontend it is `dev/`, `.github/` and `.md` files.
+### The new version on stage before production
 
-To build without a code change, press `Run workflow` of `Publish`. Leave its branch on
-`master`: the button builds the branch you choose there, and what it builds goes to stage.
+The order of this guide is production first. Because the buttons change Git only, you can
+still let stage run a version before production does, for a change you do not trust:
+
+1. `Publish` as always. The new tag is in the production file. Do not press `SYNC` on
+   `data-agent-prod` yet.
+2. `Copy production to stage`, then `SYNC` on `data-agent-stage`. Test on stage.
+3. If it is good: `SYNC` on `data-agent-prod`. If it is not: put the previous tag back into
+   both files with the pencil ([Going back](#going-back)).
+
+Between step 1 and step 3 the production file is ahead of what production runs. Any `SYNC`
+on `data-agent-prod` in that time takes the new version along. And stage is not a separate
+world: it shares MongoDB, the bucket and the language model with production
+([What is still open](#what-is-still-open-after-this), item 6).
 
 ### Your own pushes to `master` of the backend repo
 
-`master` of the backend repo now gets commits you did not make, a few minutes after each
-build. Your copy of `master` is then behind. Before you push your own commits there, pull:
+`master` of the backend repo now gets commits you did not make, one for each run. Your copy
+of `master` is then behind. Before you push your own commits there, pull:
 
 ```bash
 git pull origin master
@@ -910,12 +975,11 @@ The rule of the deploy guide still holds, and it matters more now: change the fi
 
 ### A changed setting
 
-As before: change the line in the settings file on `master` with the pencil. For stage the
-change now reaches the cluster by itself within a few minutes (Part H). For production
-press `REFRESH` and `SYNC`.
+As before: change the line in the settings file on `master` with the pencil, then `REFRESH`
+and `SYNC` on the Application of that place.
 
 The pencil and the workflows do not get in each other's way. A workflow always starts from
-the newest state of the file and changes only its `tag:` line.
+the newest state of the file and changes only `tag:` lines.
 
 ### Going back
 
@@ -923,18 +987,19 @@ the newest state of the file and changes only its `tag:` line.
 `REFRESH` and `SYNC` on `data-agent-prod`, as in the deploy guide ("Going back to the
 previous version"). To find the previous tag: open
 `deploy/argocd/environments/production/data-agent.yaml` on the web page and press "History".
-Each commit of `data-agent-ci` shows the tag before and after.
+Each commit of `data-agent-ci` shows the tag before and after. The image of the previous tag
+is still in the registry, so nothing has to be built.
 
-**Stage.** The same with the stage file. With Part H done, stage follows by itself.
+**Stage.** The same with the stage file and `data-agent-stage`.
 
-The production button is not the tool for going back. It copies from stage, and it refuses
-an older version unless you tick the box.
+`Publish` is not the tool for going back. It always builds a new image and gives it a new
+tag.
 
 ### The token ran out
 
-On the day the token of E2 ends, the step "Write the tag into the stage settings" turns red
-with `Authentication failed`. The image of that run is in the registry already. Only the tag
-was not written.
+On the day the token of E2 ends, the step "Write the tag into the production settings" turns
+red with `Authentication failed`. The image of that run is in the registry already. Only the
+tag was not written.
 
 1. Make a new token as in E2.
 2. In each of the four repos: "Settings", "Secrets and variables", "Actions", click
@@ -953,21 +1018,18 @@ key (Check 11), there is nothing for you to do.
 
 ### Switching the automation off
 
-Each piece has its own switch, and none of them deletes anything.
-
-| To stop | Do |
-|---|---|
-| Builds on a push, in one repo | Tab "Actions", click `Publish`, the `...` button at the top right, "Disable workflow" |
-| Stage syncing by itself | Argo CD, `data-agent-stage`, `DETAILS`, `DISABLE AUTO-SYNC` |
-| Everything | Both of the above. Part A of the deploy guide and the pencil work as before |
+Nothing runs unless somebody presses a button, so there is nothing to switch off. To take a
+button away: tab "Actions", click the workflow's name, the `...` button at the top right,
+"Disable workflow". Nothing is deleted by that. Part A of the deploy guide and the pencil
+work as before.
 
 ### A fifth program
 
 If the data agent ever gets another program with its own image: its block in the two
 settings files needs a `tag:` line, the list `PROGRAMS` at the top of
-`deploy/ci/set_image_tag.py` needs its name, the list `options:` in
-`promote-production.yaml` needs it too, and its repo gets a copy of a `publish.yaml` with
-its own names in the block `env:`.
+`deploy/ci/set_image_tag.py` needs its name, the list `options:` in `copy-to-stage.yaml`
+needs it too, and its repo gets a copy of a `publish.yaml` with its own names in the block
+`env:`.
 
 ---
 
@@ -979,6 +1041,8 @@ Where to look first: the run's page. Click the red step. Its last lines are the 
 |---|---|---|
 | No tab "Actions" in a repo | Actions is switched off for it | Check 9 |
 | No button `Run workflow` | The workflow file is not on the repo's main branch, or you clicked "All workflows" and not the workflow's name | Click `Publish` in the left list. If there is no such name, the file is not at `.github/workflows/publish.yaml` on that branch |
+| `Run workflow`: after you choose a branch, the box says that the workflow does not exist on it (or has no `workflow_dispatch`), and the green button is gone | That branch has no `.github/workflows/publish.yaml`. It was made before the file came to `master` | Merge `master` into the branch and push it ([What to know about branches](#what-to-know-about-branches)) |
+| Production runs another version than the branch you published | `SYNC` was not pressed on `data-agent-prod` yet, or a later run of `Publish` for the same program replaced your tag | "History" of the production file shows what was written last, and from which branch. Press the button for your branch again, then `SYNC` |
 | The page of the workflow shows a red message about line and column | The file is not valid any more. A line lost its indentation while pasting | Compare with the appendix. The spaces at the start of each line have to be the same |
 | The run stays yellow: "Waiting for a runner to pick up this job" | No build machine with the labels `code-linux` and `code-xlarge` is allowed to work for this repo, or all are busy | Wait ten minutes. Then Check 10 |
 | The job is grey, "skipped" | The repo is on `github.com`, not on the company GitHub. The workflow leaves the job out there on purpose | Nothing. If this happens on the company GitHub, tell me |
@@ -1001,13 +1065,12 @@ Where to look first: the run's page. Click the red step. Its last lines are the 
 | "Write the tag": `there is no block 'backend:'` or `has no line 'tag:'` | The settings file was changed so that the script does not find the line. A block has to start at the very left, and its `tag:` line has to be indented | Compare the file with the one in the appendix of the deploy guide |
 | "Write the tag": `protected branch` or `push declined` | `master` of the backend repo has a rule that refuses this push | Tell me the full message |
 | "Write the tag": `python3: command not found` | The build machine has no Python | Tell me. The script can be replaced by two lines of shell |
-| A run of `Publish` starts in the backend repo right after a commit of `data-agent-ci` | The protection against the circle is gone: the line `'deploy/**'` is missing in the workflow file | Disable the workflow at once ("Actions", `Publish`, `...`, "Disable workflow"), then put the line back |
-| You pushed code, and no run appears | The push went to another branch, or it changed only files that start nothing, or the workflow is disabled | [What starts a build](#what-starts-a-build-and-what-does-not) |
-| The run is green, but stage still runs the old version | Argo CD has not looked yet, or Part H is not done | `REFRESH` on `data-agent-stage`. If it then says `OutOfSync` and stays so, press `SYNC` once |
-| `data-agent-stage` stays `OutOfSync` although auto-sync is on | The last Sync of this commit failed. Argo CD does not try the same commit twice | Open the tile and read the red line. After the cause is fixed, press `SYNC` once |
-| A stage pod: `ImagePullBackOff` after a green run | The cluster cannot download the image that was just pushed | Compare the tag in the stage file with the tag in the run's summary. If they are equal, send me the line from `EVENTS` |
-| `Promote to production`: "Nothing was changed", and a line with "which is older than" | Stage has an older version of that program than production | Publish that program to stage first. Only if you really want the older one: run again with the box ticked |
-| `Promote to production`: every line says `unchanged` | Production has these tags already | Nothing |
+| A run of `Publish` starts although nobody pressed the button | The file in `.github/workflows/` is not the one of this guide any more: it has a line `push:` | Disable the workflow at once ("Actions", `Publish`, `...`, "Disable workflow"), then compare the file with the appendix |
+| You pushed code, and no run appears | That is how it is meant. A push starts nothing | Press the button ([A new version](#a-new-version)) |
+| The run is green, but production still runs the old version | The run changed a line in Git and nothing in the cluster | `REFRESH`, `DIFF` and `SYNC` on `data-agent-prod` |
+| A pod: `ImagePullBackOff` after a Sync | The cluster cannot download the image that was just pushed | In production, put the previous tag back first ([Going back](#going-back)). Then compare the tag in the settings file with the tag in the run's summary. If they are equal, send me the line from `EVENTS` |
+| `Copy production to stage`: "Nothing was changed", and a line with "which is older than" | The production file has an older version of that program than stage. A newer tag was put on stage by hand | Only if stage should really go back to what production has: run again with the box ticked |
+| `Copy production to stage`: every line says `unchanged` | Stage has these tags already | Nothing |
 | Your `git push` to `master` answers `rejected` and `fetch first` | `data-agent-ci` committed after your last pull | `git pull origin master`, then push again |
 | A merge into `master` complains about a file under `deploy/argocd/environments/` | The file was changed on the working branch too | Keep the version of `master` |
 
@@ -1033,39 +1096,50 @@ files you gave me.
    uses of that step, and the defect agent's production workflow runs `docker run` and
    `docker push` on the same machines. This exact combination has not run there.
 5. **What the repos of the frontend and the two MCP servers are called on the company
-   GitHub, who owns them, and what their branch is called.** The files do not need the first
-   two. For the branch they accept `master` and `main`.
+   GitHub and who owns them.** The files do not need either. Their branch is `master`
+   (Check 9).
 6. **Whether the `Dockerfile` of each Python program is committed in the company repo.** On
    this PC it is. On the server A2 to A4 took it from beside the code folder. Check 12.
 7. **Whether everything the frontend needs is committed.** Check 12.
 8. **The names of buttons and menus** on your GitHub and your Argo CD. They differ a little
    between versions. I wrote the ones I know and the older name where I know one.
-9. **That `[skip ci]` is understood by your GitHub.** It is the second of two protections
-   (Decisions, point 6). The first one does not depend on it.
+9. **That `[skip ci]` is understood by your GitHub.** Nothing depends on it today, because
+   no workflow starts on a push (Decisions, point 6).
 10. **That nothing refuses a commit pushed with your token under the name `data-agent-ci`.**
     The defect agent does the same with `defect-studio-ci`.
-11. **How often your Argo CD looks at Git.** Three minutes is the usual setting.
+11. **Building another branch than `master`.** That the box of `Run workflow` lists the
+    repo's branches, and that a run started for a branch downloads that branch, is how
+    GitHub and `actions/checkout` work, and the defect agent's workflow has the same button.
+    I have not seen it run on your GitHub. The first time you use it, compare the seven
+    characters at the end of the tag with the newest commit of your branch.
 12. **The folder `deploy/argocd/` on this PC is not what the company repo has.** Yours has the
     `nodeSelector` lines and newer production tags. This guide changes nothing in that
     folder, and the workflows read the company's files, so it does not matter here. I did
     not bring this PC's copy up to date.
 
-What I did check on this PC:
+What I did check on this PC, on 2026-12-08, with the files as they are now:
 
 - All five workflow files are valid YAML. Every block of shell commands in them passes the
-  shell's own syntax check. Every reference from one step to another points at a step that
-  exists.
-- The script, against copies of both settings files, with comments and without, with Linux
-  and with Windows line endings. It changes the one `tag:` line and nothing else.
-- The step "Write the tag into the stage settings" and the whole step of
-  `Promote to production`, with their exact text from the files, against a throwaway Git
-  repo on this PC in place of the company address:
-  - the normal case: one commit, one changed line;
+  shell's own syntax check. Each copy in the appendix equals its file.
+- The step "Write the tag into the production settings" of all four `publish.yaml` files and
+  the whole step of `Copy production to stage`, with their exact text from the files,
+  against a throwaway Git repo on this PC in place of the company address:
+  - `Publish`: one commit with one changed line in the production file, the branch in its
+    message, and the stage file untouched;
   - the same tag a second time: no commit;
-  - somebody else pushes in between: the step starts again and both changes are kept;
-  - `Promote to production` with today's tags (stage on 2026-12-02, production on
-    2026-12-07): it refuses, names both programs and changes nothing;
-  - a missing token, and a missing script: the step stops with the message from the table.
+  - `Copy production to stage` with `all`: one commit with four changed lines in the stage
+    file, and afterwards both files have the same four tags;
+  - the same a second time: four lines say `unchanged`, and no commit;
+  - stage has a newer tag than production: the step refuses, names the program and changes
+    nothing. With the box ticked it copies;
+  - a missing token: the step stops with the message from the table.
+- The script on its own, on files with Windows line endings: it changes the `tag:` lines
+  and nothing else, and it refuses an unknown program and an unknown option.
+
+Checked before the order was turned around and not repeated, because those lines of the
+files did not change: somebody else pushes in the middle of the step (it starts again and
+both changes are kept), a missing script, settings files without comments, and branch names
+with a slash or with characters a shell could trip over.
 
 ---
 
@@ -1077,24 +1151,30 @@ What I did check on this PC:
    shared team account that may write into the backend repo only. The same holds for the
    token Argo CD may be reading with (deploy guide, What is still open, item 3).
 2. **No tests before the build** (Decisions, point 12). The first step would be to repair
-   the one failing backend test, the second a `pytest` step before "Build the image".
-3. **Production still needs your click in Argo CD.** It can be made automatic the way the
+   the one failing backend test, the second a `pytest` step before "Build the image". With
+   production first this weighs more than before: nothing checks a branch before production
+   gets it.
+3. **Both places still need your click in Argo CD.** It can be made automatic the way the
    defect agent does it. That needs a key for Argo CD stored in the backend repo and a
-   longer workflow. I would add it only when the click is a burden.
+   longer workflow. For production the click is also the last look before a version goes
+   live, so I would keep it.
 4. **Old images stay in the registry.** Every build adds one. The DICE repo has a workflow
    that cleans its own (`jfrog-docker-cleanup.yml`). Nothing cleans the data agent's.
 5. **Nobody is told when a run fails,** except by the mail GitHub sends to the person who
-   pushed. A red run of `Publish` means stage did not change, so nothing breaks, but the new
-   version is not there either.
+   pressed the button. A red run of `Publish` means the production file did not change, so nothing breaks,
+   but the new version is not there either.
 6. **Stage and production still share MongoDB, the bucket and the language model** (deploy
-   guide, "What stage shares with production"). A version that stage now gets by itself can
-   therefore still write into real data.
+   guide, "What stage shares with production"). So stage is not a safe place for
+   trying something that writes data.
 7. **The two Applications are not in Git as live objects.** Unchanged from the deploy guide
-   (item 4 there). After H1 the stage Application in Argo CD differs from the record in Git
-   until H2 is done.
+   (item 4 there).
 8. **The folders and containers on `10.240.35.180`** are not needed for building any more.
    Whether to keep the code folders there is yours to decide. Part A still works as long as
    they exist.
+9. **A version reaches production without having run anywhere before.** That is the order
+   you chose (Decisions, point 5). For a single change you do not trust,
+   [The new version on stage before production](#the-new-version-on-stage-before-production)
+   is the way around it.
 
 ---
 
@@ -1104,8 +1184,8 @@ The same six files are in this repo, in `deploy/ci/` and `deploy/github-actions/
 in [All names in one place](#all-names-in-one-place) says where each one goes.
 
 The three `publish.yaml` files of the Python programs are the same except for the comment at
-the top, the branch list, the line `'deploy/**'` with its comment, and a few lines with
-names: the group under `concurrency:`, the block `env:`, and the name of the builder.
+the top and a few lines with names: the group under `concurrency:`, the block `env:`, and the
+name of the builder.
 
 ### `deploy/ci/set_image_tag.py`
 
@@ -1116,21 +1196,23 @@ Goes into the backend repo, branch `master`, under the same path (F1).
 # (deploy/argocd/environments/<environment>/data-agent.yaml).
 #
 # Used by the GitHub Actions workflows "Publish" (in each of the four repos)
-# and "Promote to production" (in the backend repo). They run the copy of
+# and "Copy production to stage" (in the backend repo). They run the copy of
 # this file that is on branch master of the backend repo.
 # Guide: docs/data-agent-github-actions-2026-12-07.md
 #
-#   python3 set_image_tag.py show    <file>
-#   python3 set_image_tag.py set     <file> <program> <tag>
-#   python3 set_image_tag.py promote <stage file> <production file> <programs> [--allow-older]
+#   python3 set_image_tag.py show <file>
+#   python3 set_image_tag.py set  <file> <program> <tag>
+#   python3 set_image_tag.py copy <from file> <to file> <programs> [--allow-older]
 #
 # <program> is the name of a block in the file: backend, frontend, mongodbMcp
 # or milvusMcp. <programs> is "all", or several of them with commas between.
+# "copy" gives the second file the tags of the first one.
 #
 # Only the  tag: "..."  line of a block is changed. Every other line, and
 # every comment, stays as it is. Needs nothing but Python 3.6 or newer.
 
 import io
+import os
 import re
 import sys
 
@@ -1236,37 +1318,45 @@ def set_one(path, program, tag):
     print(f"{program:<11} {old_tag or '(empty)'} -> {tag}")
 
 
-def promote(stage_path, production_path, programs_text, allow_older):
+def place_of(path):
+    """The name of the folder the file is in: "production" or "stage"."""
+    return os.path.basename(os.path.dirname(os.path.abspath(path))) or path
+
+
+def copy(source_path, target_path, programs_text, allow_older):
+    """Gives the target file the tags that the source file has."""
     programs = parse_programs(programs_text)
-    stage_lines = read_lines(stage_path)
-    production_lines = read_lines(production_path)
+    source = place_of(source_path)
+    target = place_of(target_path)
+    source_lines = read_lines(source_path)
+    target_lines = read_lines(target_path)
 
     # Look at everything first, so that either all programs change or none.
     changes = []
     problems = []
     for program in programs:
-        stage_tag = get_tag(stage_lines, program, stage_path)
-        production_tag = get_tag(production_lines, program, production_path)
-        if not stage_tag:
-            problems.append(f"{program}: stage has no tag")
-        elif is_older(stage_tag, production_tag) and not allow_older:
+        source_tag = get_tag(source_lines, program, source_path)
+        target_tag = get_tag(target_lines, program, target_path)
+        if not source_tag:
+            problems.append(f"{program}: {source} has no tag")
+        elif is_older(source_tag, target_tag) and not allow_older:
             problems.append(
-                f"{program}: stage has {stage_tag}, which is older than production's {production_tag}"
+                f"{program}: {source} has {source_tag}, which is older than the {target_tag} of {target}"
             )
-        changes.append((program, production_tag, stage_tag))
+        changes.append((program, target_tag, source_tag))
     if problems:
         raise TagError(
             "Nothing was changed.\n  " + "\n  ".join(problems)
-            + "\nPublish the program to stage first, or tick 'Allow going back to an older version'."
+            + "\nIf an older version is what you want, tick 'Allow going back to an older version'."
         )
 
-    for program, production_tag, stage_tag in changes:
-        if production_tag == stage_tag:
-            print(f"{program:<11} unchanged ({stage_tag})")
+    for program, target_tag, source_tag in changes:
+        if target_tag == source_tag:
+            print(f"{program:<11} unchanged ({source_tag})")
             continue
-        set_tag(production_lines, program, stage_tag, production_path)
-        print(f"{program:<11} {production_tag or '(empty)'} -> {stage_tag}")
-    write_lines(production_path, production_lines)
+        set_tag(target_lines, program, source_tag, target_path)
+        print(f"{program:<11} {target_tag or '(empty)'} -> {source_tag}")
+    write_lines(target_path, target_lines)
 
 
 def main(arguments):
@@ -1275,14 +1365,14 @@ def main(arguments):
             show(arguments[1])
         elif len(arguments) == 4 and arguments[0] == "set":
             set_one(arguments[1], arguments[2], arguments[3])
-        elif len(arguments) in (4, 5) and arguments[0] == "promote":
+        elif len(arguments) in (4, 5) and arguments[0] == "copy":
             if len(arguments) == 5 and arguments[4] != "--allow-older":
                 raise TagError(f"unknown option '{arguments[4]}'")
-            promote(arguments[1], arguments[2], arguments[3], len(arguments) == 5)
+            copy(arguments[1], arguments[2], arguments[3], len(arguments) == 5)
         else:
             raise TagError(
                 "usage: set_image_tag.py show <file> | set <file> <program> <tag> | "
-                "promote <stage file> <production file> <programs> [--allow-older]"
+                "copy <from file> <to file> <programs> [--allow-older]"
             )
     except (TagError, IOError) as error:
         print(f"set_image_tag.py: {error}", file=sys.stderr)
@@ -1300,30 +1390,20 @@ Goes into the backend repo, branch `master`, as `.github/workflows/publish.yaml`
 
 ````yaml
 # Publish: builds the backend image, pushes it to the registry, and writes
-# the new tag into the stage settings file of the data agent.
+# the new tag into the production settings file of the data agent.
 #
 # This file belongs into the backend repo on the company GitHub, as
 #   .github/workflows/publish.yaml
 # Guide: docs/data-agent-github-actions-2026-12-07.md
 #
-# It starts by itself when code is pushed to branch master, and by hand with
-# the button "Run workflow" on the repo's "Actions" page.
+# It never starts by itself. It has a button: "Actions", "Publish",
+# "Run workflow". The box of the button asks which branch to build.
+# It changes one file in Git and nothing in the cluster. Production changes
+# when you press SYNC on data-agent-prod in Argo CD afterwards.
 
 name: Publish
 
 on:
-  push:
-    branches:
-      - master
-    # A push that changes only these files does not start a build.
-    # 'deploy/**' has to stay in this list: the last step of this workflow
-    # writes into deploy/, and without this line it would start itself again.
-    paths-ignore:
-      - 'deploy/**'
-      - 'docs/**'
-      - 'tests/**'
-      - '.github/**'
-      - '**.md'
   workflow_dispatch:
 
 permissions:
@@ -1346,7 +1426,9 @@ env:
   # Where the settings files are: the backend repo, branch master.
   DEPLOY_REPO: GT8-AutomationVision/cosmo-data-agent-backend
   DEPLOY_BRANCH: master
-  VALUES_FILE: deploy/argocd/environments/stage/data-agent.yaml
+  VALUES_FILE: deploy/argocd/environments/production/data-agent.yaml
+  # The Argo CD Application that reads this file.
+  APPLICATION: data-agent-prod
 
 jobs:
   publish:
@@ -1485,9 +1567,11 @@ jobs:
           set -euo pipefail
           docker push "$IMAGE:$TAG"
 
-      - name: Write the tag into the stage settings
+      - name: Write the tag into the production settings
         env:
           TAG: ${{ steps.tag.outputs.tag }}
+          # The branch this run builds. It goes into the commit message and the summary.
+          BRANCH: ${{ github.ref_name }}
           GITOPS_REPO_TOKEN: ${{ secrets.GITOPS_REPO_TOKEN }}
         run: |
           set -euo pipefail
@@ -1513,7 +1597,7 @@ jobs:
               break
             fi
             # "[skip ci]" tells GitHub not to start any workflow for this commit.
-            git commit --quiet --all --message "[deploy] stage $PROGRAM image $TAG [skip ci]"
+            git commit --quiet --all --message "[deploy] production $PROGRAM image $TAG from branch ${BRANCH:-unknown} [skip ci]"
             if git push --quiet origin "HEAD:$DEPLOY_BRANCH"; then
               echo "Committed to $DEPLOY_BRANCH: $(git rev-parse --short=7 HEAD)"
               break
@@ -1525,13 +1609,17 @@ jobs:
             sleep 3
           done
           {
-            echo "### Stage"
+            echo "### Production settings file"
+            echo
+            echo "Branch: \`${BRANCH:-unknown}\`"
             echo
             echo "Image: \`$IMAGE:$TAG\`"
             echo
             echo '```'
             cat "$RUNNER_TEMP/change.txt"
             echo '```'
+            echo
+            echo "Nothing has changed in the cluster yet. Next: Argo CD, $APPLICATION, REFRESH, DIFF, SYNC."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Tidy up the build machine
@@ -1545,31 +1633,31 @@ jobs:
           fi
 ````
 
-### `deploy/github-actions/backend/promote-production.yaml`
+### `deploy/github-actions/backend/copy-to-stage.yaml`
 
-Goes into the backend repo, branch `master`, as `.github/workflows/promote-production.yaml` (I1).
+Goes into the backend repo, branch `master`, as `.github/workflows/copy-to-stage.yaml` (H1).
 
 ````yaml
-# Promote to production: copies image tags from the stage settings file into
-# the production settings file of the data agent.
+# Copy production to stage: copies image tags from the production settings
+# file into the stage settings file of the data agent.
 #
 # This file belongs into the backend repo on the company GitHub, as
-#   .github/workflows/promote-production.yaml
+#   .github/workflows/copy-to-stage.yaml
 # Guide: docs/data-agent-github-actions-2026-12-07.md
 #
-# It never starts by itself. It has a button: "Actions", "Promote to
-# production", "Run workflow". It changes one file in Git and nothing in the
-# cluster. Production changes when you press SYNC on data-agent-prod in
-# Argo CD afterwards.
+# It never starts by itself. It has a button: "Actions", "Copy production to
+# stage", "Run workflow". It changes one file in Git and nothing in the
+# cluster. Stage changes when you press SYNC on data-agent-stage in Argo CD
+# afterwards.
 
-name: Promote to production
-run-name: Promote to production (${{ inputs.programs }})
+name: Copy production to stage
+run-name: Copy production to stage (${{ inputs.programs }})
 
 on:
   workflow_dispatch:
     inputs:
       programs:
-        description: 'Which programs get the version that stage has'
+        description: 'Which programs get the version that production has'
         required: true
         default: all
         type: choice
@@ -1589,18 +1677,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: data-agent-promote-production
+  group: data-agent-copy-to-stage
   cancel-in-progress: false
 
 env:
   # Where the settings files are: the backend repo, branch master.
   DEPLOY_REPO: GT8-AutomationVision/cosmo-data-agent-backend
   DEPLOY_BRANCH: master
-  STAGE_FILE: deploy/argocd/environments/stage/data-agent.yaml
   PRODUCTION_FILE: deploy/argocd/environments/production/data-agent.yaml
+  STAGE_FILE: deploy/argocd/environments/stage/data-agent.yaml
 
 jobs:
-  promote:
+  copy:
     # Only on the company GitHub. A copy of this repo on github.com has no
     # build machines, so there the job is skipped.
     if: github.server_url != 'https://github.com'
@@ -1608,7 +1696,7 @@ jobs:
     runs-on: [code-linux, code-xlarge]
     timeout-minutes: 10
     steps:
-      - name: Copy the tags from stage to production
+      - name: Copy the tags from production to stage
         env:
           PROGRAMS: ${{ inputs.programs }}
           ALLOW_OLDER: ${{ inputs.allow_older }}
@@ -1634,14 +1722,14 @@ jobs:
           fi
           git config user.name "data-agent-ci"
           git config user.email "data-agent-ci@noreply.sec.samsung.net"
-          # A Publish workflow may write into the stage file at the same moment.
+          # A Publish workflow may write into the production file at the same moment.
           # Then the push is refused, and this loop starts again from the newest state.
           for attempt in 1 2 3 4 5; do
             git fetch --quiet origin "$DEPLOY_BRANCH"
             git reset --quiet --hard "origin/$DEPLOY_BRANCH"
-            if ! python3 deploy/ci/set_image_tag.py promote "$STAGE_FILE" "$PRODUCTION_FILE" "$PROGRAMS" $option \
+            if ! python3 deploy/ci/set_image_tag.py copy "$PRODUCTION_FILE" "$STAGE_FILE" "$PROGRAMS" $option \
               > "$RUNNER_TEMP/change.txt" 2> "$RUNNER_TEMP/problem.txt"; then
-              # The script refused, for example because stage has an older version.
+              # The script refused, for example because production has an older version.
               cat "$RUNNER_TEMP/problem.txt"
               {
                 echo "### Nothing was changed"
@@ -1655,11 +1743,11 @@ jobs:
             fi
             cat "$RUNNER_TEMP/change.txt"
             if git diff --quiet; then
-              echo "Production has these tags already. Nothing to commit."
+              echo "Stage has these tags already. Nothing to commit."
               break
             fi
             # "[skip ci]" tells GitHub not to start any workflow for this commit.
-            git commit --quiet --all --message "[deploy] production gets the stage version of: $PROGRAMS [skip ci]"
+            git commit --quiet --all --message "[deploy] stage gets the production version of: $PROGRAMS [skip ci]"
             if git push --quiet origin "HEAD:$DEPLOY_BRANCH"; then
               echo "Committed to $DEPLOY_BRANCH: $(git rev-parse --short=7 HEAD)"
               break
@@ -1671,13 +1759,13 @@ jobs:
             sleep 3
           done
           {
-            echo "### Production settings file"
+            echo "### Stage settings file"
             echo
             echo '```'
             cat "$RUNNER_TEMP/change.txt"
             echo '```'
             echo
-            echo "Nothing has changed in the cluster yet. Next: Argo CD, data-agent-prod, REFRESH, DIFF, SYNC."
+            echo "Nothing has changed in the cluster yet. Next: Argo CD, data-agent-stage, REFRESH, DIFF, SYNC."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Tidy up the build machine
@@ -1691,28 +1779,20 @@ Goes into the frontend repo as `.github/workflows/publish.yaml` (G1).
 
 ````yaml
 # Publish: builds the frontend image, pushes it to the registry, and writes
-# the new tag into the stage settings file of the data agent.
+# the new tag into the production settings file of the data agent.
 #
 # This file belongs into the frontend repo on the company GitHub, as
 #   .github/workflows/publish.yaml
 # Guide: docs/data-agent-github-actions-2026-12-07.md (in the backend repo)
 #
-# It starts by itself when code is pushed to branch master (or main, if that
-# is what this repo calls its branch), and by hand with the button
-# "Run workflow" on the repo's "Actions" page.
+# It never starts by itself. It has a button: "Actions", "Publish",
+# "Run workflow". The box of the button asks which branch to build.
+# It changes one file in Git and nothing in the cluster. Production changes
+# when you press SYNC on data-agent-prod in Argo CD afterwards.
 
 name: Publish
 
 on:
-  push:
-    branches:
-      - master
-      - main
-    # A push that changes only these files does not start a build.
-    paths-ignore:
-      - 'dev/**'
-      - '.github/**'
-      - '**.md'
   workflow_dispatch:
 
 permissions:
@@ -1731,7 +1811,9 @@ env:
   # Where the settings files are: the backend repo, branch master.
   DEPLOY_REPO: GT8-AutomationVision/cosmo-data-agent-backend
   DEPLOY_BRANCH: master
-  VALUES_FILE: deploy/argocd/environments/stage/data-agent.yaml
+  VALUES_FILE: deploy/argocd/environments/production/data-agent.yaml
+  # The Argo CD Application that reads this file.
+  APPLICATION: data-agent-prod
 
 jobs:
   publish:
@@ -1844,9 +1926,11 @@ jobs:
           set -euo pipefail
           docker push "$IMAGE:$TAG"
 
-      - name: Write the tag into the stage settings
+      - name: Write the tag into the production settings
         env:
           TAG: ${{ steps.tag.outputs.tag }}
+          # The branch this run builds. It goes into the commit message and the summary.
+          BRANCH: ${{ github.ref_name }}
           GITOPS_REPO_TOKEN: ${{ secrets.GITOPS_REPO_TOKEN }}
         run: |
           set -euo pipefail
@@ -1872,7 +1956,7 @@ jobs:
               break
             fi
             # "[skip ci]" tells GitHub not to start any workflow for this commit.
-            git commit --quiet --all --message "[deploy] stage $PROGRAM image $TAG [skip ci]"
+            git commit --quiet --all --message "[deploy] production $PROGRAM image $TAG from branch ${BRANCH:-unknown} [skip ci]"
             if git push --quiet origin "HEAD:$DEPLOY_BRANCH"; then
               echo "Committed to $DEPLOY_BRANCH: $(git rev-parse --short=7 HEAD)"
               break
@@ -1884,13 +1968,17 @@ jobs:
             sleep 3
           done
           {
-            echo "### Stage"
+            echo "### Production settings file"
+            echo
+            echo "Branch: \`${BRANCH:-unknown}\`"
             echo
             echo "Image: \`$IMAGE:$TAG\`"
             echo
             echo '```'
             cat "$RUNNER_TEMP/change.txt"
             echo '```'
+            echo
+            echo "Nothing has changed in the cluster yet. Next: Argo CD, $APPLICATION, REFRESH, DIFF, SYNC."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Tidy up the build machine
@@ -1910,29 +1998,20 @@ Goes into the repo of the MongoDB MCP server as `.github/workflows/publish.yaml`
 
 ````yaml
 # Publish: builds the MongoDB MCP server image, pushes it to the registry, and writes
-# the new tag into the stage settings file of the data agent.
+# the new tag into the production settings file of the data agent.
 #
 # This file belongs into the repo of the MongoDB MCP server on the company GitHub, as
 #   .github/workflows/publish.yaml
 # Guide: docs/data-agent-github-actions-2026-12-07.md
 #
-# It starts by itself when code is pushed to branch master (or main, if that
-# is what this repo calls its branch), and by hand with
-# the button "Run workflow" on the repo's "Actions" page.
+# It never starts by itself. It has a button: "Actions", "Publish",
+# "Run workflow". The box of the button asks which branch to build.
+# It changes one file in Git and nothing in the cluster. Production changes
+# when you press SYNC on data-agent-prod in Argo CD afterwards.
 
 name: Publish
 
 on:
-  push:
-    branches:
-      - master
-      - main
-    # A push that changes only these files does not start a build.
-    paths-ignore:
-      - 'docs/**'
-      - 'tests/**'
-      - '.github/**'
-      - '**.md'
   workflow_dispatch:
 
 permissions:
@@ -1955,7 +2034,9 @@ env:
   # Where the settings files are: the backend repo, branch master.
   DEPLOY_REPO: GT8-AutomationVision/cosmo-data-agent-backend
   DEPLOY_BRANCH: master
-  VALUES_FILE: deploy/argocd/environments/stage/data-agent.yaml
+  VALUES_FILE: deploy/argocd/environments/production/data-agent.yaml
+  # The Argo CD Application that reads this file.
+  APPLICATION: data-agent-prod
 
 jobs:
   publish:
@@ -2094,9 +2175,11 @@ jobs:
           set -euo pipefail
           docker push "$IMAGE:$TAG"
 
-      - name: Write the tag into the stage settings
+      - name: Write the tag into the production settings
         env:
           TAG: ${{ steps.tag.outputs.tag }}
+          # The branch this run builds. It goes into the commit message and the summary.
+          BRANCH: ${{ github.ref_name }}
           GITOPS_REPO_TOKEN: ${{ secrets.GITOPS_REPO_TOKEN }}
         run: |
           set -euo pipefail
@@ -2122,7 +2205,7 @@ jobs:
               break
             fi
             # "[skip ci]" tells GitHub not to start any workflow for this commit.
-            git commit --quiet --all --message "[deploy] stage $PROGRAM image $TAG [skip ci]"
+            git commit --quiet --all --message "[deploy] production $PROGRAM image $TAG from branch ${BRANCH:-unknown} [skip ci]"
             if git push --quiet origin "HEAD:$DEPLOY_BRANCH"; then
               echo "Committed to $DEPLOY_BRANCH: $(git rev-parse --short=7 HEAD)"
               break
@@ -2134,13 +2217,17 @@ jobs:
             sleep 3
           done
           {
-            echo "### Stage"
+            echo "### Production settings file"
+            echo
+            echo "Branch: \`${BRANCH:-unknown}\`"
             echo
             echo "Image: \`$IMAGE:$TAG\`"
             echo
             echo '```'
             cat "$RUNNER_TEMP/change.txt"
             echo '```'
+            echo
+            echo "Nothing has changed in the cluster yet. Next: Argo CD, $APPLICATION, REFRESH, DIFF, SYNC."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Tidy up the build machine
@@ -2160,29 +2247,20 @@ Goes into the repo of the Milvus MCP server as `.github/workflows/publish.yaml` 
 
 ````yaml
 # Publish: builds the Milvus MCP server image, pushes it to the registry, and writes
-# the new tag into the stage settings file of the data agent.
+# the new tag into the production settings file of the data agent.
 #
 # This file belongs into the repo of the Milvus MCP server on the company GitHub, as
 #   .github/workflows/publish.yaml
 # Guide: docs/data-agent-github-actions-2026-12-07.md
 #
-# It starts by itself when code is pushed to branch master (or main, if that
-# is what this repo calls its branch), and by hand with
-# the button "Run workflow" on the repo's "Actions" page.
+# It never starts by itself. It has a button: "Actions", "Publish",
+# "Run workflow". The box of the button asks which branch to build.
+# It changes one file in Git and nothing in the cluster. Production changes
+# when you press SYNC on data-agent-prod in Argo CD afterwards.
 
 name: Publish
 
 on:
-  push:
-    branches:
-      - master
-      - main
-    # A push that changes only these files does not start a build.
-    paths-ignore:
-      - 'docs/**'
-      - 'tests/**'
-      - '.github/**'
-      - '**.md'
   workflow_dispatch:
 
 permissions:
@@ -2205,7 +2283,9 @@ env:
   # Where the settings files are: the backend repo, branch master.
   DEPLOY_REPO: GT8-AutomationVision/cosmo-data-agent-backend
   DEPLOY_BRANCH: master
-  VALUES_FILE: deploy/argocd/environments/stage/data-agent.yaml
+  VALUES_FILE: deploy/argocd/environments/production/data-agent.yaml
+  # The Argo CD Application that reads this file.
+  APPLICATION: data-agent-prod
 
 jobs:
   publish:
@@ -2344,9 +2424,11 @@ jobs:
           set -euo pipefail
           docker push "$IMAGE:$TAG"
 
-      - name: Write the tag into the stage settings
+      - name: Write the tag into the production settings
         env:
           TAG: ${{ steps.tag.outputs.tag }}
+          # The branch this run builds. It goes into the commit message and the summary.
+          BRANCH: ${{ github.ref_name }}
           GITOPS_REPO_TOKEN: ${{ secrets.GITOPS_REPO_TOKEN }}
         run: |
           set -euo pipefail
@@ -2372,7 +2454,7 @@ jobs:
               break
             fi
             # "[skip ci]" tells GitHub not to start any workflow for this commit.
-            git commit --quiet --all --message "[deploy] stage $PROGRAM image $TAG [skip ci]"
+            git commit --quiet --all --message "[deploy] production $PROGRAM image $TAG from branch ${BRANCH:-unknown} [skip ci]"
             if git push --quiet origin "HEAD:$DEPLOY_BRANCH"; then
               echo "Committed to $DEPLOY_BRANCH: $(git rev-parse --short=7 HEAD)"
               break
@@ -2384,13 +2466,17 @@ jobs:
             sleep 3
           done
           {
-            echo "### Stage"
+            echo "### Production settings file"
+            echo
+            echo "Branch: \`${BRANCH:-unknown}\`"
             echo
             echo "Image: \`$IMAGE:$TAG\`"
             echo
             echo '```'
             cat "$RUNNER_TEMP/change.txt"
             echo '```'
+            echo
+            echo "Nothing has changed in the cluster yet. Next: Argo CD, $APPLICATION, REFRESH, DIFF, SYNC."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Tidy up the build machine

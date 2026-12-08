@@ -1,26 +1,18 @@
 # Publish: builds the frontend image, pushes it to the registry, and writes
-# the new tag into the stage settings file of the data agent.
+# the new tag into the production settings file of the data agent.
 #
 # This file belongs into the frontend repo on the company GitHub, as
 #   .github/workflows/publish.yaml
 # Guide: docs/data-agent-github-actions-2026-12-07.md (in the backend repo)
 #
-# It starts by itself when code is pushed to branch master (or main, if that
-# is what this repo calls its branch), and by hand with the button
-# "Run workflow" on the repo's "Actions" page.
+# It never starts by itself. It has a button: "Actions", "Publish",
+# "Run workflow". The box of the button asks which branch to build.
+# It changes one file in Git and nothing in the cluster. Production changes
+# when you press SYNC on data-agent-prod in Argo CD afterwards.
 
 name: Publish
 
 on:
-  push:
-    branches:
-      - master
-      - main
-    # A push that changes only these files does not start a build.
-    paths-ignore:
-      - 'dev/**'
-      - '.github/**'
-      - '**.md'
   workflow_dispatch:
 
 permissions:
@@ -39,7 +31,9 @@ env:
   # Where the settings files are: the backend repo, branch master.
   DEPLOY_REPO: GT8-AutomationVision/cosmo-data-agent-backend
   DEPLOY_BRANCH: master
-  VALUES_FILE: deploy/argocd/environments/stage/data-agent.yaml
+  VALUES_FILE: deploy/argocd/environments/production/data-agent.yaml
+  # The Argo CD Application that reads this file.
+  APPLICATION: data-agent-prod
 
 jobs:
   publish:
@@ -152,9 +146,11 @@ jobs:
           set -euo pipefail
           docker push "$IMAGE:$TAG"
 
-      - name: Write the tag into the stage settings
+      - name: Write the tag into the production settings
         env:
           TAG: ${{ steps.tag.outputs.tag }}
+          # The branch this run builds. It goes into the commit message and the summary.
+          BRANCH: ${{ github.ref_name }}
           GITOPS_REPO_TOKEN: ${{ secrets.GITOPS_REPO_TOKEN }}
         run: |
           set -euo pipefail
@@ -180,7 +176,7 @@ jobs:
               break
             fi
             # "[skip ci]" tells GitHub not to start any workflow for this commit.
-            git commit --quiet --all --message "[deploy] stage $PROGRAM image $TAG [skip ci]"
+            git commit --quiet --all --message "[deploy] production $PROGRAM image $TAG from branch ${BRANCH:-unknown} [skip ci]"
             if git push --quiet origin "HEAD:$DEPLOY_BRANCH"; then
               echo "Committed to $DEPLOY_BRANCH: $(git rev-parse --short=7 HEAD)"
               break
@@ -192,13 +188,17 @@ jobs:
             sleep 3
           done
           {
-            echo "### Stage"
+            echo "### Production settings file"
+            echo
+            echo "Branch: \`${BRANCH:-unknown}\`"
             echo
             echo "Image: \`$IMAGE:$TAG\`"
             echo
             echo '```'
             cat "$RUNNER_TEMP/change.txt"
             echo '```'
+            echo
+            echo "Nothing has changed in the cluster yet. Next: Argo CD, $APPLICATION, REFRESH, DIFF, SYNC."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Tidy up the build machine

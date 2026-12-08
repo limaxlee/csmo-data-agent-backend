@@ -1,23 +1,23 @@
-# Promote to production: copies image tags from the stage settings file into
-# the production settings file of the data agent.
+# Copy production to stage: copies image tags from the production settings
+# file into the stage settings file of the data agent.
 #
 # This file belongs into the backend repo on the company GitHub, as
-#   .github/workflows/promote-production.yaml
+#   .github/workflows/copy-to-stage.yaml
 # Guide: docs/data-agent-github-actions-2026-12-07.md
 #
-# It never starts by itself. It has a button: "Actions", "Promote to
-# production", "Run workflow". It changes one file in Git and nothing in the
-# cluster. Production changes when you press SYNC on data-agent-prod in
-# Argo CD afterwards.
+# It never starts by itself. It has a button: "Actions", "Copy production to
+# stage", "Run workflow". It changes one file in Git and nothing in the
+# cluster. Stage changes when you press SYNC on data-agent-stage in Argo CD
+# afterwards.
 
-name: Promote to production
-run-name: Promote to production (${{ inputs.programs }})
+name: Copy production to stage
+run-name: Copy production to stage (${{ inputs.programs }})
 
 on:
   workflow_dispatch:
     inputs:
       programs:
-        description: 'Which programs get the version that stage has'
+        description: 'Which programs get the version that production has'
         required: true
         default: all
         type: choice
@@ -37,18 +37,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: data-agent-promote-production
+  group: data-agent-copy-to-stage
   cancel-in-progress: false
 
 env:
   # Where the settings files are: the backend repo, branch master.
   DEPLOY_REPO: GT8-AutomationVision/cosmo-data-agent-backend
   DEPLOY_BRANCH: master
-  STAGE_FILE: deploy/argocd/environments/stage/data-agent.yaml
   PRODUCTION_FILE: deploy/argocd/environments/production/data-agent.yaml
+  STAGE_FILE: deploy/argocd/environments/stage/data-agent.yaml
 
 jobs:
-  promote:
+  copy:
     # Only on the company GitHub. A copy of this repo on github.com has no
     # build machines, so there the job is skipped.
     if: github.server_url != 'https://github.com'
@@ -56,7 +56,7 @@ jobs:
     runs-on: [code-linux, code-xlarge]
     timeout-minutes: 10
     steps:
-      - name: Copy the tags from stage to production
+      - name: Copy the tags from production to stage
         env:
           PROGRAMS: ${{ inputs.programs }}
           ALLOW_OLDER: ${{ inputs.allow_older }}
@@ -82,14 +82,14 @@ jobs:
           fi
           git config user.name "data-agent-ci"
           git config user.email "data-agent-ci@noreply.sec.samsung.net"
-          # A Publish workflow may write into the stage file at the same moment.
+          # A Publish workflow may write into the production file at the same moment.
           # Then the push is refused, and this loop starts again from the newest state.
           for attempt in 1 2 3 4 5; do
             git fetch --quiet origin "$DEPLOY_BRANCH"
             git reset --quiet --hard "origin/$DEPLOY_BRANCH"
-            if ! python3 deploy/ci/set_image_tag.py promote "$STAGE_FILE" "$PRODUCTION_FILE" "$PROGRAMS" $option \
+            if ! python3 deploy/ci/set_image_tag.py copy "$PRODUCTION_FILE" "$STAGE_FILE" "$PROGRAMS" $option \
               > "$RUNNER_TEMP/change.txt" 2> "$RUNNER_TEMP/problem.txt"; then
-              # The script refused, for example because stage has an older version.
+              # The script refused, for example because production has an older version.
               cat "$RUNNER_TEMP/problem.txt"
               {
                 echo "### Nothing was changed"
@@ -103,11 +103,11 @@ jobs:
             fi
             cat "$RUNNER_TEMP/change.txt"
             if git diff --quiet; then
-              echo "Production has these tags already. Nothing to commit."
+              echo "Stage has these tags already. Nothing to commit."
               break
             fi
             # "[skip ci]" tells GitHub not to start any workflow for this commit.
-            git commit --quiet --all --message "[deploy] production gets the stage version of: $PROGRAMS [skip ci]"
+            git commit --quiet --all --message "[deploy] stage gets the production version of: $PROGRAMS [skip ci]"
             if git push --quiet origin "HEAD:$DEPLOY_BRANCH"; then
               echo "Committed to $DEPLOY_BRANCH: $(git rev-parse --short=7 HEAD)"
               break
@@ -119,13 +119,13 @@ jobs:
             sleep 3
           done
           {
-            echo "### Production settings file"
+            echo "### Stage settings file"
             echo
             echo '```'
             cat "$RUNNER_TEMP/change.txt"
             echo '```'
             echo
-            echo "Nothing has changed in the cluster yet. Next: Argo CD, data-agent-prod, REFRESH, DIFF, SYNC."
+            echo "Nothing has changed in the cluster yet. Next: Argo CD, data-agent-stage, REFRESH, DIFF, SYNC."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Tidy up the build machine

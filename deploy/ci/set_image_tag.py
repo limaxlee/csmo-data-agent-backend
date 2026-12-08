@@ -2,21 +2,23 @@
 # (deploy/argocd/environments/<environment>/data-agent.yaml).
 #
 # Used by the GitHub Actions workflows "Publish" (in each of the four repos)
-# and "Promote to production" (in the backend repo). They run the copy of
+# and "Copy production to stage" (in the backend repo). They run the copy of
 # this file that is on branch master of the backend repo.
 # Guide: docs/data-agent-github-actions-2026-12-07.md
 #
-#   python3 set_image_tag.py show    <file>
-#   python3 set_image_tag.py set     <file> <program> <tag>
-#   python3 set_image_tag.py promote <stage file> <production file> <programs> [--allow-older]
+#   python3 set_image_tag.py show <file>
+#   python3 set_image_tag.py set  <file> <program> <tag>
+#   python3 set_image_tag.py copy <from file> <to file> <programs> [--allow-older]
 #
 # <program> is the name of a block in the file: backend, frontend, mongodbMcp
 # or milvusMcp. <programs> is "all", or several of them with commas between.
+# "copy" gives the second file the tags of the first one.
 #
 # Only the  tag: "..."  line of a block is changed. Every other line, and
 # every comment, stays as it is. Needs nothing but Python 3.6 or newer.
 
 import io
+import os
 import re
 import sys
 
@@ -122,37 +124,45 @@ def set_one(path, program, tag):
     print(f"{program:<11} {old_tag or '(empty)'} -> {tag}")
 
 
-def promote(stage_path, production_path, programs_text, allow_older):
+def place_of(path):
+    """The name of the folder the file is in: "production" or "stage"."""
+    return os.path.basename(os.path.dirname(os.path.abspath(path))) or path
+
+
+def copy(source_path, target_path, programs_text, allow_older):
+    """Gives the target file the tags that the source file has."""
     programs = parse_programs(programs_text)
-    stage_lines = read_lines(stage_path)
-    production_lines = read_lines(production_path)
+    source = place_of(source_path)
+    target = place_of(target_path)
+    source_lines = read_lines(source_path)
+    target_lines = read_lines(target_path)
 
     # Look at everything first, so that either all programs change or none.
     changes = []
     problems = []
     for program in programs:
-        stage_tag = get_tag(stage_lines, program, stage_path)
-        production_tag = get_tag(production_lines, program, production_path)
-        if not stage_tag:
-            problems.append(f"{program}: stage has no tag")
-        elif is_older(stage_tag, production_tag) and not allow_older:
+        source_tag = get_tag(source_lines, program, source_path)
+        target_tag = get_tag(target_lines, program, target_path)
+        if not source_tag:
+            problems.append(f"{program}: {source} has no tag")
+        elif is_older(source_tag, target_tag) and not allow_older:
             problems.append(
-                f"{program}: stage has {stage_tag}, which is older than production's {production_tag}"
+                f"{program}: {source} has {source_tag}, which is older than the {target_tag} of {target}"
             )
-        changes.append((program, production_tag, stage_tag))
+        changes.append((program, target_tag, source_tag))
     if problems:
         raise TagError(
             "Nothing was changed.\n  " + "\n  ".join(problems)
-            + "\nPublish the program to stage first, or tick 'Allow going back to an older version'."
+            + "\nIf an older version is what you want, tick 'Allow going back to an older version'."
         )
 
-    for program, production_tag, stage_tag in changes:
-        if production_tag == stage_tag:
-            print(f"{program:<11} unchanged ({stage_tag})")
+    for program, target_tag, source_tag in changes:
+        if target_tag == source_tag:
+            print(f"{program:<11} unchanged ({source_tag})")
             continue
-        set_tag(production_lines, program, stage_tag, production_path)
-        print(f"{program:<11} {production_tag or '(empty)'} -> {stage_tag}")
-    write_lines(production_path, production_lines)
+        set_tag(target_lines, program, source_tag, target_path)
+        print(f"{program:<11} {target_tag or '(empty)'} -> {source_tag}")
+    write_lines(target_path, target_lines)
 
 
 def main(arguments):
@@ -161,14 +171,14 @@ def main(arguments):
             show(arguments[1])
         elif len(arguments) == 4 and arguments[0] == "set":
             set_one(arguments[1], arguments[2], arguments[3])
-        elif len(arguments) in (4, 5) and arguments[0] == "promote":
+        elif len(arguments) in (4, 5) and arguments[0] == "copy":
             if len(arguments) == 5 and arguments[4] != "--allow-older":
                 raise TagError(f"unknown option '{arguments[4]}'")
-            promote(arguments[1], arguments[2], arguments[3], len(arguments) == 5)
+            copy(arguments[1], arguments[2], arguments[3], len(arguments) == 5)
         else:
             raise TagError(
                 "usage: set_image_tag.py show <file> | set <file> <program> <tag> | "
-                "promote <stage file> <production file> <programs> [--allow-older]"
+                "copy <from file> <to file> <programs> [--allow-older]"
             )
     except (TagError, IOError) as error:
         print(f"set_image_tag.py: {error}", file=sys.stderr)

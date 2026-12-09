@@ -1,4 +1,4 @@
-FROM docker-remote.bart.sec.samsung.net/python:3.13.13
+FROM docker-remote.bart.sec.samsung.net/python:3.13-slim
 
 COPY ./cosmo-data-agent-backend /home/work/cosmo-data-agent-backend
 COPY ./config.yaml /home/work/cosmo-data-agent-backend/config.yaml

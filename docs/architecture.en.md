@@ -554,7 +554,7 @@ Source: [schemas/runner.py](../data_agent/schemas/runner.py), [schemas/health.py
 
 | Item | Value |
 |---|---|
-| Base image | `python:3.13.13` (internal registry) |
+| Base image | `python:3.13-slim` (internal registry) |
 | Working directory | `/home/work/cosmo-da-backend` |
 | Dependencies | `requirements_py313_prod.txt` |
 | Entry point | `python -m data_agent -c /home/work/cosmo-da-backend/config.yaml` |

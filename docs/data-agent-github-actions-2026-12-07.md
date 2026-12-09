@@ -13,6 +13,21 @@ Changed 2026-12-08, twice:
   any more. Gone from the text and from the files: the start of `Publish` on every push to
   `master`, the button `Promote to production`, and stage syncing by itself.
 
+Changed 2026-12-09, after the first try of F3:
+
+- The run stopped in "Build the image": the registry refused to hand out the base image
+  `python:3.13.13`. What that means and what to change is in the new step
+  [F2a](#f2a-change-the-first-line-of-the-dockerfile). The first line of the `Dockerfile`
+  changes in the three Python repos. Nothing else changes.
+- The same run answered Check 10: the backend repo gets a build machine, and the four
+  ready-made steps are allowed.
+- That first try built the branch `feat/auth-admin-satge`, not `master`. So the line has to
+  change on that branch and on `master`. F2a has the six steps.
+- New section for a branch that stage should run and production should not:
+  [A branch that should run on stage only](#a-branch-that-should-run-on-stage-only).
+- F3 now says when `Re-run jobs` is right and when a new run with `Run workflow` is needed.
+- [If something goes wrong](#if-something-goes-wrong) has a row for the message about Xray.
+
 **Where this starts from.** On 2026-12-07 you told me that everything is deployed to
 production and works, and you showed me the folder `deploy/argocd/` of the company repo. What
 I took from it:
@@ -89,8 +104,10 @@ the version before is one edit away ([Going back](#going-back)).
 - three keys, stored in each of the four repos. You did that on 2026-12-08.
 
 All six files are written. They are in this repo, in `deploy/ci/` and `deploy/github-actions/`,
-and in full in the [appendix](#appendix-every-file). No program code changes, no `Dockerfile`
-changes, the chart in `deploy/argocd/` stays as it is, and nothing changes in Argo CD.
+and in full in the [appendix](#appendix-every-file). No program code changes. In the
+`Dockerfile` of the three Python repos one line changes, the first
+([F2a](#f2a-change-the-first-line-of-the-dockerfile)). The chart in `deploy/argocd/` stays as
+it is, and nothing changes in Argo CD.
 
 What I cannot promise is something I cannot see from here: whether your four repos may use
 the company's build machines the way the defect agent's repos do. The
@@ -307,8 +324,10 @@ Points 6, 9 and 10 follow from it.
    repo builds that one image and changes that one tag. The other three programs are not
    touched and not restarted.
 
-2. **The image is built exactly as in Part A.** The `Dockerfile` of each repo is used
-   unchanged. The three Python images get the same build folder as on the server: the code
+2. **The image is built exactly as in Part A.** The `Dockerfile` of each repo is used as it
+   is in the repo. One line of it had to change on 2026-12-09, the first, which names the
+   base image ([F2a](#f2a-change-the-first-line-of-the-dockerfile)). The three Python images
+   get the same build folder as on the server: the code
    in a folder of its own, a `config.yaml` of one line beside it, and the same list of things
    that stay out. The tag has the same form. An image built by GitHub and one built by hand
    from the same commit are made from the same code, by the same `Dockerfile`, with the same
@@ -397,12 +416,13 @@ Points 6, 9 and 10 follow from it.
 Each takes a few minutes. They are about permissions and about what is committed, which are
 the two things I cannot see from here.
 
-**Results:** Checks 9 to 11 reported on 2026-12-08.
+**Results:** Checks 9 to 11 reported on 2026-12-08. Check 10 answered by the first run of F3
+on 2026-12-09.
 
 | Check | Result |
 |---|---|
 | 9. The four repos | 2026-12-08: all four have the tabs "Actions" and "Settings". The branch is `master` in all four |
-| 10. The build machines | Open. What you sent is the start page of the tab "Actions" of the backend repo ("Select a workflow to get started"). It says that Actions is switched on and that the repo has no workflow yet. It says nothing about build machines. F3 is the proof either way, so go on |
+| 10. The build machines | 2026-12-09: yes, for the backend repo. The first run of F3 was taken at once by the build machine `code-runner-108-157-xlarge-2` of the group `code-linux`, and it downloaded all four ready-made steps. The other three repos show it at their own first run (Part G) |
 | 11. The registry keys | 2026-12-08: no organization secrets in any of the four repos. You stored `DOCKER_USERNAME`, `DOCKER_PASSWORD` and `GITOPS_REPO_TOKEN` as repository secrets in all four. Part E is done, except for the date of the token: see below |
 | 12. Is everything committed? | Not reported yet |
 
@@ -621,6 +641,147 @@ No run has started. This workflow never starts by itself.
 If the page shows a red message about the file instead, a line lost its indentation while
 pasting. Open the file with the pencil and compare it with the appendix.
 
+### F2a. Change the first line of the `Dockerfile`
+
+Added 2026-12-09, after the first try of F3.
+
+**The first try, on 2026-12-09.** You pressed `Run workflow` for a working branch, not for
+`master`. You wrote its name as `feat/auth-admin-satge`. This is what the run showed, step
+by step:
+
+| Step | What the run showed |
+|---|---|
+| Set up job | Taken at once by the build machine `code-runner-108-157-xlarge-2` of the group `code-linux`. All four ready-made steps were downloaded. This answers Check 10: yes |
+| Check the keys | Green. The three secrets are there |
+| Get the code | Green. The newest commit of the branch, `b00ab39` |
+| Name the image | `dice-docker-local.bart.sec.samsung.net/cosmo-data-agent-backend:2026.12.09-b00ab39` |
+| Set up the builder | Green |
+| Log in to the registry | `Login Succeeded!` The two registry keys are right |
+| Look whether the registry has this tag already | "is not in the registry yet. It is built now." |
+| Prepare the build folder | Green. So the `Dockerfile` is in the repo |
+| Build the image | **Red**, at the first line of the `Dockerfile` |
+| Every step behind it | Did not run. Nothing was pushed and nothing was written to Git. Production and stage are exactly as they were |
+
+So your setup works: the build machine, the keys, the login. The only thing that failed is
+the download of one image.
+
+The yellow lines in the log are not errors. `The punycode module is deprecated` and
+`The save-state command is deprecated` are notes about the ready-made steps.
+
+The red lines:
+
+```
+#2 [internal] load metadata for docker-remote.bart.sec.samsung.net/python:3.13.13
+#2 ERROR: ... 403 Forbidden
+denied: Artifact download request rejected: library/python/sha256__37c6.../manifest.json
+was not downloaded due to the download blocking policy configured in Xray for docker-remote-cache.
+```
+
+**What it means.** The first line of a `Dockerfile` names the **base image**: a ready-made
+image with Linux and Python, on top of which yours is built. Yours was `python:3.13.13`,
+fetched through the company registry. That registry has a security scanner, named **Xray**.
+It examines every image that comes from outside, and a rule of the company makes the registry
+refuse an image that the scanner found unsafe, or has not finished examining. The message
+does not say which of the two it was. Nothing is wrong with your code, your keys or the
+workflow.
+
+**Why the server could build with the same line.** Most likely because Docker on
+`10.240.35.180` still has its own copy of `python:3.13.13` from an earlier download. Docker
+uses a copy it has and does not ask the registry for it again. A build machine starts empty
+every time, so it has to ask. I conclude this from how Docker works. I cannot look at the
+server.
+
+**The way out** is a base image the scanner lets through, not a way around the scanner.
+
+| | Before | Now |
+|---|---|---|
+| First line | `FROM docker-remote.bart.sec.samsung.net/python:3.13.13` | `FROM docker-remote.bart.sec.samsung.net/python:3.13-slim` |
+| What it is | The full variant: about 1 GB, with several hundred Linux packages (compilers, picture libraries, Git) that the data agent never uses | The small variant (`slim`): Linux with only what Python itself needs |
+| How fresh | A name with all three numbers is no longer renewed once a newer Python 3.13 is out. Its Linux packages grow old, and a scanner finds more known holes in them every month | Renewed all the time, always with the newest Python 3.13 |
+
+Few packages and new packages are what a scanner lets through. The other programs of the
+cluster use the same kind of image: DICE `python:3.11-slim`, the defect agent
+`python:3.12-slim`.
+
+**What I cannot promise:** that the registry hands out `python:3.13-slim`. I cannot ask it
+from here. The next run is the test, and a failed run changes nothing.
+
+**What changes inside your image.** Python stays 3.13, with a newer last number. The Linux
+tools of the full variant are gone. I checked on this PC that the three Python programs do
+not need them: every package of each `requirements_py313_prod.txt`, with everything it pulls
+in, exists ready-made for Linux and Python 3.13, so nothing has to be compiled during the
+build. And the code of the three programs starts no other program. What I could not do is
+run the image, because this PC has no Docker. So let stage run this first image before
+production does (F5).
+
+**What to do.** The build takes the `Dockerfile` from the branch you choose in the box of
+`Run workflow`, not from `master`. So the line has to change on the branch you build. The
+first try built `feat/auth-admin-satge`, so the line changes there, and on `master` as well.
+
+1. The backend repo on the company GitHub. In the branch list at the top left of the file
+   list, choose `feat/auth-admin-satge`.
+2. Click the file `Dockerfile` in the top folder, then the pencil.
+3. Change the first line, and only that line:
+
+   ```
+   FROM docker-remote.bart.sec.samsung.net/python:3.13-slim
+   ```
+
+4. Press "Commit changes" and commit directly to that branch.
+5. Do steps 1 to 4 once more with `master` chosen in the branch list.
+6. Tab "Actions", `Publish`, `Run workflow`. In the box, choose `feat/auth-admin-satge` and
+   press the green `Run workflow`. This is F3.
+
+**You should see** after step 5: the file with the new first line on both branches, and no
+run has started. After step 6: a new run, whose step "Build the image" goes past the first
+line and downloads the Python packages.
+
+Do not press `Re-run jobs` on the red run. That builds the same commit as before, with the
+old line.
+
+The change on `master` is for every branch that is made from it later. The same line on both
+sides does no harm when the branch is merged into `master` one day: Git sees that both say
+the same.
+
+**Before step 6: the token.** You wrote that `GITOPS_REPO_TOKEN` ends on 2026-12-08. The
+first try stopped before the step that uses it, so the run did not show whether it still
+works. If you have not made a new one, do that first
+([The token ran out](#the-token-ran-out), steps 1 and 2). Otherwise the last step, "Write the
+tag into the production settings", turns red. The image is in the registry by then, and only
+the tag is not written.
+
+**What this run writes.** `Publish` writes the tag of the branch you build into the
+**production** settings file, whatever the branch is called. Nothing goes live before you
+press `SYNC` on `data-agent-prod`. If this branch is meant for stage only, follow
+[A branch that should run on stage only](#a-branch-that-should-run-on-stage-only) and do not
+sync production.
+
+**If the new run is red again:**
+
+| What you see | What it means | What to do |
+|---|---|---|
+| The same Xray message, now for `python:3.13-slim` | A freshly renewed image may be refused until the scanner has finished with it | Wait ten minutes and press `Re-run jobs` once. Here that is right, because no file changes. Still red: send me the lines |
+| The same Xray message, still for `python:3.13.13` | The run built a branch that has the old line | Look at the first line of the `Dockerfile` on the branch you chose in the box |
+| "Build the image" is red at a line with `pip` | The build has never come this far on a build machine. Whether `pip` reaches the store of Python packages from there is not proven | Send me the lines ([If something goes wrong](#if-something-goes-wrong)) |
+| Another step is red | | Click it and send me its last lines |
+
+Three things to know:
+
+- **Each branch has its own `Dockerfile`.** Any other branch that was made before this
+  change still has the old line, and a build of it is refused in the same way. Change the
+  line on it with the pencil as above, or merge `master` into it
+  ([What to know about branches](#what-to-know-about-branches)).
+- **The two MCP servers have the same first line.** Change it in their repos in the same way
+  before their first run (G2, G3).
+- **Part A on the server is not touched.** A2 to A4 take the `Dockerfile` that lies beside
+  the code folder there. It keeps the old line, and it keeps working as long as Docker on
+  the server keeps its copy of the old image.
+
+**What I changed on this PC on 2026-12-09.** The same first line in the `Dockerfile` of this
+repo, the row "Base image" in `docs/architecture.en.md` and `docs/architecture.kr.md`, and
+this guide. Nothing is committed. The workflow files did not change, so there is nothing to
+paste into `.github/workflows/` again.
+
 ### F3. The first run, with the button
 
 This run ends with a new tag in the production settings file. Production itself does not
@@ -628,8 +789,9 @@ change before you press `SYNC` in F5.
 
 1. Tab "Actions". Click `Publish` in the list on the left.
 2. On the right, press `Run workflow`. A small box opens. It has one field, "Use workflow
-   from", with a list of the repo's branches. Leave it on `master` and press the green
-   `Run workflow` in the box.
+   from", with a list of the repo's branches. Choose the branch you want to build and press
+   the green `Run workflow` in the box. `master` is preselected. Any other branch works too
+   if it has the workflow file and the new first line in its `Dockerfile` (F2a).
 3. After a few seconds a new line appears in the list, with a yellow circle. Click it, then
    click the box `publish`.
 
@@ -674,13 +836,23 @@ Two things that are normal:
 
 If a step is red, click it. Its last lines say why. Nothing was written to Git unless the
 step "Write the tag into the production settings" is green, so a failed run leaves
-production and stage exactly as they were. After the cause is fixed, press `Re-run jobs` at
-the top right of the run (on some versions `Re-run all jobs`).
+production and stage exactly as they were.
+
+How to start again depends on what the fix was:
+
+- **The fix was outside the code**, for example a key in "Settings", or waiting: press
+  `Re-run jobs` at the top right of the run (on some versions `Re-run all jobs`). It builds
+  the same commit again.
+- **The fix was a change of a file in the repo**, for example the `Dockerfile` or the
+  workflow file: start a new run with `Run workflow`, as in step 1. `Re-run jobs` would
+  build the old commit, without your fix.
 
 ### F4. Look at what the run did
 
 1. The backend repo, tab "Code", then the link with the number of commits. The newest commit
-   on `master` is `[deploy] production backend image <tag> from branch master [skip ci]`.
+   on `master` is `[deploy] production backend image <tag> from branch <branch> [skip ci]`,
+   with the branch you built. The commit is on `master` also when you built another branch,
+   because the settings files are there.
 2. Open `deploy/argocd/environments/production/data-agent.yaml`. Under `backend:` the line
    `tag:` has the new tag. The button "History" on the file's page lists the commit, and a
    click on it shows that one line changed and nothing else.
@@ -695,10 +867,13 @@ that runs it. Two things before you press `SYNC`:
 
 - **Write down the tag that production has now.** It is the left one in the summary line of
   F3, for example `2026.12.07-f95e755`. It is the tag you put back if something is wrong.
-- **If you would rather see this first image on stage before production runs it:** do H1
-  now, then follow
+- **Let stage run this first image before production does.** Since F2a it stands on another
+  base image, and I could not run it here. And production's backend is replaced by stopping
+  the old pod first, so an image that does not start means no backend until the old tag is
+  back. Do H1 now, then follow
   [The new version on stage before production](#the-new-version-on-stage-before-production),
-  and come back.
+  and come back. On stage, look that the backend pod is `Running` and stays so, log in, and
+  ask one question that needs MongoDB and one that needs Milvus.
 
 Argo CD, `data-agent-prod`: `REFRESH`. The tile turns `OutOfSync`. Press `DIFF`.
 
@@ -725,6 +900,12 @@ type is the same in all three: `.github/workflows/publish.yaml`.
 
 Do one repo at a time: add the file, run it, sync production, test. Then the next repo. If
 something is wrong after a Sync, you then know which image it was.
+
+**The two MCP servers need the new first line in their `Dockerfile` before their first run**
+([F2a](#f2a-change-the-first-line-of-the-dockerfile)). Their line is the one the backend had,
+and the registry would refuse it in the same way. The frontend's `Dockerfile` starts from
+another image, `node:22-alpine`. Whether the registry hands that one out, its first run will
+show.
 
 ### G1. Frontend
 
@@ -755,6 +936,7 @@ image line, the frontend's. After the Sync, open the page and log in.
 | Repo | MongoDB MCP server |
 | Path to type | `.github/workflows/publish.yaml` |
 | Content | [`deploy/github-actions/mongodb-mcp/publish.yaml`](#deploygithub-actionsmongodb-mcppublishyaml) |
+| Before the first run | In this repo's `Dockerfile`, change the first line to `FROM docker-remote.bart.sec.samsung.net/python:3.13-slim` (F2a) |
 
 Start it as in F3.
 
@@ -770,6 +952,7 @@ Then sync as in F5, and ask one question that needs MongoDB.
 | Repo | Milvus MCP server |
 | Path to type | `.github/workflows/publish.yaml` |
 | Content | [`deploy/github-actions/milvus-mcp/publish.yaml`](#deploygithub-actionsmilvus-mcppublishyaml) |
+| Before the first run | In this repo's `Dockerfile`, change the first line to `FROM docker-remote.bart.sec.samsung.net/python:3.13-slim` (F2a) |
 
 Start it as in F3.
 
@@ -920,6 +1103,11 @@ Two things are in one place for all four programs, whichever repo you pressed th
   exist on this branch, and no green button. Merge `master` into the branch and push it.
   Nothing else has to be on the branch: the script and the settings files are always read
   from `master` of the backend repo.
+- **The branch must have the new first line in its `Dockerfile`.** The `Dockerfile` comes
+  from the branch too. A branch from before 2026-12-09 has the old line, and the registry
+  refuses its base image (F2a). Merging `master` into the branch brings both, the workflow
+  file and the line. If the branch has the workflow file already, changing the one line on
+  it with the pencil does the same.
 - **Only the image comes from the branch.** The chart and the settings files under
   `deploy/argocd/` are read from `master`, by the workflow and by Argo CD. A change to them
   on the branch has no effect. If the code of the branch needs a new setting, that line has
@@ -930,6 +1118,9 @@ Two things are in one place for all four programs, whichever repo you pressed th
   is gone from production.
 - **Nothing checks the branch.** The button builds what is on it, tested or not
   (Decisions, point 12).
+- **The name of the branch decides nothing.** Every branch goes into the production file.
+  For a branch that only stage should run:
+  [A branch that should run on stage only](#a-branch-that-should-run-on-stage-only).
 
 ### What starts a build, and what does not
 
@@ -956,6 +1147,40 @@ Between step 1 and step 3 the production file is ahead of what production runs. 
 on `data-agent-prod` in that time takes the new version along. And stage is not a separate
 world: it shares MongoDB, the bucket and the language model with production
 ([What is still open](#what-is-still-open-after-this), item 6).
+
+### A branch that should run on stage only
+
+Added 2026-12-09.
+
+`Publish` has one target, the production settings file. It writes the tag of the branch you
+build into that file, whatever the branch is called. A branch with "stage" in its name goes
+there too. There is no button that builds for stage alone.
+
+For a branch that stage should run and production should not:
+
+1. `Publish` for the branch. In the run's summary, write down the left tag of the line, for
+   example `2026.12.07-f95e755`. That is what production runs. Do not press `SYNC` on
+   `data-agent-prod`.
+2. `Copy production to stage` (H2), with the program you built in the field "Which programs",
+   for example `backend`. Then `SYNC` on `data-agent-stage` (H3). Stage runs the branch now.
+3. Put the production file back. On `master` of the backend repo, open
+   `deploy/argocd/environments/production/data-agent.yaml` with the pencil, and under the
+   block of that program write the tag from step 1 into the line `tag:` again. Commit to
+   `master`. The file then says again what production runs, and there is nothing to sync.
+
+Between step 1 and step 3 the production file names the image of the branch. Any `SYNC` on
+`data-agent-prod` in that time, pressed for any reason, puts the branch into production. So
+do step 3 right after step 2.
+
+Two things to know:
+
+- **Stage keeps the branch until the next copy.** The next `Copy production to stage` for
+  that program gives stage what the production file says, which is the older version again.
+  If the date in the production tag is earlier than the date in the stage tag, the button
+  refuses that unless the box "Allow going back to an older version" is ticked. If both tags
+  have the same date, it copies without asking.
+- **When the branch is good and production should get it:** press `Publish` for it again, or
+  merge it into `master` and publish `master`. Then `SYNC` on `data-agent-prod`.
 
 ### Your own pushes to `master` of the backend repo
 
@@ -1053,6 +1278,7 @@ Where to look first: the run's page. Click the red step. Its last lines are the 
 | "Build the image": a line with `pip`, and `CERTIFICATE_VERIFY_FAILED`, `SSLError` or `timed out` | From the build machine, `pip` does not reach the store of Python packages the way it does from the server | Send me these lines. The defect agent's `Dockerfile` solves the same thing with three lines and a folder of certificates, and the data agent's can copy that |
 | "Build the image" of the frontend: `npm ci` fails with a network or certificate error | The same, for the store of JavaScript packages | Send me the lines |
 | "Build the image" of the frontend: `Module not found: Can't resolve ...` | A file the program needs is in the folder on the server but was never committed | Check 12, the row about the frontend folder. Commit and push the file |
+| "Build the image": `403 Forbidden` and `download blocking policy configured in Xray`, for an image whose name starts with `docker-remote.bart.sec.samsung.net/` | The security scanner of the registry refuses to hand out the base image, which is the image named behind `FROM` in the `Dockerfile` | If the line still says `python:3.13.13`: F2a, on the branch you build. If the line is the new one, or it is the frontend's `node:22-alpine`: a freshly renewed image may be refused until the scanner has finished with it. Wait ten minutes and press `Re-run jobs` once. Still red: send me the lines |
 | "Build the image": `pull access denied` or `not found`, for an image whose name starts with `docker-remote.bart.sec.samsung.net/` | The build machine cannot download the base image | Send me the line |
 | "Look into the image": `Unable to find image` | The build step did not hand the image over to Docker on the build machine | Send me the lines of the build step. The files then switch to the defect agent's order: push first, look afterwards |
 | "Look into the image": `The config.yaml inside the image is not the one-line file` | The image would hold a settings file with keys. It was not pushed | Tell me. Do not build by another way meanwhile |
@@ -1079,12 +1305,16 @@ Where to look first: the run's page. Click the red step. Its last lines are the 
 ## What I could not check from here
 
 This PC has no access to the company GitHub, the build machines, the registry or the
-cluster. No workflow of this guide has run anywhere. These points are conclusions from the
-files you gave me.
+cluster. One workflow of this guide has run once: `Publish` of the backend repo on
+2026-12-09, as far as the start of "Build the image". Everything behind that point, and
+everything in the other three repos, is still a conclusion from the files you gave me.
 
 1. **That your four repos may use the build machines** with the labels `code-linux` and
-   `code-xlarge`. I know only that the defect agent's repos do. Check 10 and F3.
-2. **That the four ready-made steps are allowed in your repos.** Same source, same doubt.
+   `code-xlarge`. Answered for the backend repo on 2026-12-09: yes. The other three show it
+   in Part G.
+2. **That the four ready-made steps are allowed in your repos.** Answered for the backend
+   repo on 2026-12-09: all four were downloaded, and the builder and the login worked. The
+   build step started but did not finish, so its setting `load` (point 4) is still unproven.
 3. **That the build machines reach the stores of Python and JavaScript packages.** The
    server does, since you built there. The defect agent's `Dockerfile` carries the company's
    certificates for this, and the data agent's has nothing like it. If a build fails, this
@@ -1099,7 +1329,8 @@ files you gave me.
    GitHub and who owns them.** The files do not need either. Their branch is `master`
    (Check 9).
 6. **Whether the `Dockerfile` of each Python program is committed in the company repo.** On
-   this PC it is. On the server A2 to A4 took it from beside the code folder. Check 12.
+   this PC it is. On the server A2 to A4 took it from beside the code folder. Check 12. For
+   the backend repo the run of 2026-12-09 answered it: the `Dockerfile` is there.
 7. **Whether everything the frontend needs is committed.** Check 12.
 8. **The names of buttons and menus** on your GitHub and your Argo CD. They differ a little
    between versions. I wrote the ones I know and the older name where I know one.
@@ -1116,6 +1347,10 @@ files you gave me.
     `nodeSelector` lines and newer production tags. This guide changes nothing in that
     folder, and the workflows read the company's files, so it does not matter here. I did
     not bring this PC's copy up to date.
+13. **That the registry hands out the new base image** `python:3.13-slim`, and the
+    frontend's `node:22-alpine`. The scanner of the registry decides that, and I cannot ask
+    it from here (F2a). Nor could I run an image built on the new base, because this PC has
+    no Docker.
 
 What I did check on this PC, on 2026-12-08, with the files as they are now:
 
@@ -1135,6 +1370,18 @@ What I did check on this PC, on 2026-12-08, with the files as they are now:
   - a missing token: the step stops with the message from the table.
 - The script on its own, on files with Windows line endings: it changes the `tag:` lines
   and nothing else, and it refuses an unknown program and an unknown option.
+
+Checked on this PC on 2026-12-09, for the new base image (F2a):
+
+- For each of the three Python programs, every package of `requirements_py313_prod.txt`
+  together with everything it pulls in (backend 166 packages, MongoDB MCP server 69, Milvus
+  MCP server 94) exists ready-made for Linux and Python 3.13. Nothing has to be compiled, so
+  the build needs no compiler, which the small image does not have.
+- None of these packages is one that needs extra Linux libraries for pictures or windows.
+- The code of the three programs starts no other program.
+- For the two MCP servers this was done with their folders on this PC. I assume they are
+  what the company repos have.
+- Not done: building or running the image. This PC has no Docker.
 
 Checked before the order was turned around and not repeated, because those lines of the
 files did not change: somebody else pushes in the middle of the step (it starts again and

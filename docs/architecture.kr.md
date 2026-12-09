@@ -554,7 +554,7 @@ Agent 기능의 base path: `/apps`
 
 | 항목 | 값 |
 |---|---|
-| Base image | `python:3.13.13` (사내 registry) |
+| Base image | `python:3.13-slim` (사내 registry) |
 | 작업 디렉터리 | `/home/work/cosmo-da-backend` |
 | 의존성 | `requirements_py313_prod.txt` |
 | Entry point | `python -m data_agent -c /home/work/cosmo-da-backend/config.yaml` |
